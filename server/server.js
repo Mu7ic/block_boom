@@ -176,7 +176,8 @@ const publicProfile = p => ({
 // ---------- Сезоны: неделя с понедельника (UTC) ----------
 // В конце сезона игрок, сыгравший хотя бы один рейтинговый бой, получает ключи по лиге,
 // а рейтинг у всех сбрасывается к стартовому — каждую неделю гонка начинается заново.
-const SEASON_KEYS = [[1600, 6], [1400, 4], [1250, 3], [1100, 2], [0, 1]];
+// Пороги лиг — как в игре (BB.LEAGUES): Серебро 1050, Золото 1120, Платина 1200, Алмаз 1300
+const SEASON_KEYS = [[1300, 6], [1200, 4], [1120, 3], [1050, 2], [0, 1]];
 function seasonStart(ms = Date.now()) {
   const d = new Date(ms);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - (d.getUTCDay() + 6) % 7);
@@ -416,6 +417,11 @@ const queue = [];        // быстрый поиск: [{ ws, since }]
 
 const send = (ws, msg) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); };
 const other = (room, ws) => room.players.find(p => p !== ws);
+// Профиль для показа сопернику и в таблице: номер аватара, рамка, уровень. Только украшения — на игру не влияют.
+function cleanAv(v) {
+  if (!v || typeof v !== 'object') return null;
+  return { a: Math.min(63, Math.max(0, Math.floor(Number(v.a)) || 0)), f: /^[a-z]{1,12}$/.test(v.f) ? v.f : 'none', l: Math.min(9999, Math.max(1, Math.floor(Number(v.l)) || 1)) };
+}
 const cleanName = n => String(n || '').replace(/[<>&"]/g, '').trim().slice(0, 16) || 'Игрок';
 
 function newCode() {
@@ -436,7 +442,7 @@ function startMatch(room) {
   room.ready = new Set();
   room.endAt = Date.now() + COUNTDOWN + DURATION;
   for (const p of room.players) {
-    send(p, { t: 'start', countdown: COUNTDOWN, duration: DURATION, opponent: other(room, p).name, ranked: room.rated, why });
+    send(p, { t: 'start', countdown: COUNTDOWN, duration: DURATION, opponent: other(room, p).name, ranked: room.rated, why, opp: other(room, p).av || undefined });
   }
   room.endTimer = setTimeout(() => finish(room), COUNTDOWN + DURATION + GRACE);
 }
@@ -474,12 +480,20 @@ const BOT_NAMES = ['Алекс', 'Мария', 'Тимур', 'Лейла', 'Да
   'Leo', 'Mila', 'Timka', 'Dasha', 'Falcon', 'Sunny', 'Zed', 'Alina', 'Rex', 'Vera', 'Bobur', 'Yuki', 'Tom', 'Emi'];
 const rnd = (a, b) => a + Math.random() * (b - a);
 
+// Профиль бота — примерно как у игрока: уровень рядом, рамка и аватар по этому уровню
+function botAv(av) {
+  const l = Math.max(1, ((av && av.l) || 3) + Math.round(rnd(-3, 3)));
+  const f = l >= 30 ? 'rainbow' : l >= 20 ? 'gold' : l >= 10 ? 'silver' : l >= 5 ? 'bronze' : 'none';
+  const maxA = l >= 30 ? 13 : l >= 25 ? 12 : l >= 20 ? 11 : l >= 15 ? 10 : l >= 10 ? 9 : l >= 5 ? 8 : l >= 3 ? 7 : 6;
+  return { a: Math.floor(Math.random() * maxA), f: Math.random() < 0.7 ? f : 'none', l };
+}
+
 function startBotMatch(ws, pity) {
   const p = db.players[ws.pid];
   if (!p) return;
   const room = {
     code: newCode(), players: [ws], state: 'waiting', ranked: true,
-    bot: { name: BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)], rating: Math.max(0, p.rating + Math.round(rnd(-40, 40))), pity, skin: Math.floor(Math.random() * 20) },
+    bot: { name: BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)], rating: Math.max(0, p.rating + Math.round(rnd(-40, 40))), pity, skin: Math.floor(Math.random() * 20), av: botAv(ws.av) },
   };
   rooms.set(room.code, room);
   ws.room = room;
@@ -498,7 +512,7 @@ function startBotRound(room) {
   room.scores = new Map([[ws, 0]]);
   room.ready = new Set();
   room.endAt = Date.now() + COUNTDOWN + DURATION;
-  send(ws, { t: 'start', countdown: COUNTDOWN, duration: DURATION, opponent: bot.name, ranked: true, why: '',
+  send(ws, { t: 'start', countdown: COUNTDOWN, duration: DURATION, opponent: bot.name, ranked: true, why: '', opp: bot.av,
     sim: { target: bot.target, skin: bot.skin, ...(process.env.BB_DEBUG ? { pity: !!bot.pity } : {}) } });
   room.endTimer = setTimeout(() => finishBot(room), COUNTDOWN + DURATION + GRACE);
   // Иногда бот присылает смайлик посреди боя
@@ -626,6 +640,8 @@ wss.on('connection', (ws, req) => {
         const p = profile(m.id, m.name && cleanName(m.name), ws.ip);
         if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
         ws.pid = m.id;
+        ws.av = cleanAv(m.av);
+        if (ws.av) { p.av = ws.av; saveDb(); }
         send(ws, publicProfile(p));
         break;
       }
@@ -635,6 +651,8 @@ wss.on('connection', (ws, req) => {
         leave(ws);
         ws.pid = m.id;
         ws.name = cleanName(m.name);
+        ws.av = cleanAv(m.av);
+        if (ws.av) p.av = ws.av;
         const pity = !!m.sim && p.games < NEWBIE_GAMES && (p.lossStreak || 0) >= (p.pityAt || 2);
         queue.push({ ws, since: Date.now(), sim: !!m.sim, pity, botAt: Date.now() + (pity ? rnd(0.3, 0.6) * BOT_AFTER_MS : BOT_AFTER_MS) });
         send(ws, { ...publicProfile(p), t: 'queued' });
@@ -670,7 +688,7 @@ wss.on('connection', (ws, req) => {
         const i = all.findIndex(([id]) => id === m.id);
         send(ws, {
           t: 'topList', total: all.length, rank: i >= 0 ? i + 1 : 0,
-          top: all.slice(0, 20).map(([id, p]) => ({ name: p.name, rating: p.rating, games: p.games, you: id === m.id })),
+          top: all.slice(0, 20).map(([id, p]) => ({ name: p.name, rating: p.rating, games: p.games, you: id === m.id, av: p.av || undefined })),
         });
         break;
       }
@@ -682,6 +700,7 @@ wss.on('connection', (ws, req) => {
         rooms.set(code, r);
         ws.room = r;
         ws.name = cleanName(m.name);
+        ws.av = cleanAv(m.av);
         if (validId(m.id)) ws.pid = m.id;
         send(ws, { t: 'created', code });
         break;
@@ -693,6 +712,7 @@ wss.on('connection', (ws, req) => {
         if (r.players.length >= 2) return send(ws, { t: 'error', msg: 'В этой комнате уже играют' });
         leave(ws);
         ws.name = cleanName(m.name);
+        ws.av = cleanAv(m.av);
         if (validId(m.id)) ws.pid = m.id;
         r.players.push(ws);
         ws.room = r;

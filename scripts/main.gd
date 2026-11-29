@@ -32,6 +32,14 @@ var login_grid: GridContainer
 var login_btn: Button
 var season_l: Label
 var week_l: Label
+var menu_av: Widgets.AvatarView
+var prof_av: Widgets.AvatarView
+var prof_title: Label
+var prof_bar: ProgressBar
+var prof_xp: Label
+var prof_avatars: GridContainer
+var prof_frames: HBoxContainer
+var prof_track: VBoxContainer
 var board_grid: GridContainer
 var cloud_btn: Button
 var cloud_dot: Control
@@ -118,6 +126,7 @@ func _ready() -> void:
 	_build_levels()
 	_build_collection()
 	_build_missions()
+	_build_profile()
 	_build_backup()
 	_build_online()
 	_build_top()
@@ -292,6 +301,9 @@ func _build_menu() -> void:
 	lv.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	lv.position.y = 44
 	lv.alignment = BoxContainer.ALIGNMENT_CENTER
+	lv.position.y = 30
+	menu_av = Widgets.AvatarView.new(64)
+	lv.add_child(menu_av)
 	lvl_l = UI.label("", 30, BB.C_GOLD, UI.F_BLACK)
 	lv.add_child(lvl_l)
 	lvl_bar = ProgressBar.new()
@@ -301,11 +313,23 @@ func _build_menu() -> void:
 	lvl_bar.add_theme_stylebox_override("background", UI.box(Color(1, 1, 1, 0.16), 8))
 	lvl_bar.add_theme_stylebox_override("fill", UI.box(BB.C_GOLD, 8))
 	lv.add_child(lvl_bar)
+	# Нажатие на строку уровня открывает профиль
+	var prof_tap := Button.new()
+	prof_tap.flat = true
+	prof_tap.focus_mode = Control.FOCUS_NONE
+	prof_tap.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	prof_tap.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	prof_tap.custom_minimum_size = Vector2(520, 84)
+	prof_tap.position.y = 20
+	prof_tap.pressed.connect(func():
+		Audio.sfx("click")
+		open_profile())
+	s.add_child(prof_tap)
 	upd_btn = UI.button("⬆ Есть обновление — скачать", BB.C_GREEN, BB.C_INK, 24, Vector2(0, 56))
 	_pad(upd_btn, 26)
 	upd_btn.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	upd_btn.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	upd_btn.position.y = 96
+	upd_btn.position.y = 108
 	upd_btn.visible = false
 	upd_btn.pressed.connect(func(): OS.shell_open(BB.DOWNLOAD_URL))
 	s.add_child(upd_btn)
@@ -423,7 +447,12 @@ func update_menu() -> void:
 	cloud_dot.position = Vector2(68, 8)
 	auto_backup()
 	upd_btn.visible = int(Save.get_v("latest", 0)) > BB.BUILD
+	# Сундуки за уровни, набранные до появления наград, выдаём при первом входе
+	var late := Missions.sync_level_rewards()
+	if late > 0:
+		toast(tr("Награды за уровень: 🎁×%d\nОткрой сундуки в заданиях") % late)
 	var li := Missions.level_info()
+	menu_av.set_avatar(Save.avatar, Save.frame)
 	lvl_l.text = tr("⭐ Ур. %d") % li.level
 	lvl_bar.max_value = li.need
 	lvl_bar.value = li.cur
@@ -776,7 +805,12 @@ func open_top() -> void:
 		n.custom_minimum_size = Vector2(52, 0)
 		row.add_child(n)
 		var rt := int(e.get("rating", 0))
-		var nm := UI.label("%s %s" % [BB.league(rt)[2], str(e.get("name", "?"))], 28, col, UI.F_BOLD, HORIZONTAL_ALIGNMENT_LEFT)
+		var av: Dictionary = e.get("av", {}) if e.get("av") is Dictionary else {}
+		var avv := Widgets.AvatarView.new(48)
+		avv.set_avatar(int(av.get("a", 0)), str(av.get("f", "none")))
+		row.add_child(avv)
+		var lv_txt := (" · " + tr("Ур. %d") % int(av.l)) if av.has("l") else ""
+		var nm := UI.label("%s %s%s" % [BB.league(rt)[2], str(e.get("name", "?")), lv_txt], 28, col, UI.F_BOLD, HORIZONTAL_ALIGNMENT_LEFT)
 		nm.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		nm.clip_text = true
@@ -883,6 +917,140 @@ func open_chest() -> void:
 		for k in 8:
 			fx.burst(c, BB.C_GOLD, 8, 0.3 + k * 0.05, "stars")
 	_update_chest()
+
+
+# ---------- Профиль: аватар, рамка, звание, награды за уровень ----------
+func _build_profile() -> void:
+	var s := _screen("profile")
+	var sc := ScrollContainer.new()
+	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	s.add_child(sc)
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 18)
+	sc.add_child(v)
+	var sp := Control.new()
+	sp.custom_minimum_size = Vector2(0, 110)
+	v.add_child(sp)
+	prof_av = Widgets.AvatarView.new(180)
+	v.add_child(UI.centered(prof_av))
+	prof_title = UI.label("", 40, Color.WHITE, UI.F_BLACK)
+	prof_title.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	v.add_child(prof_title)
+	var xr := UI.hrow(v, 18)
+	xr.alignment = BoxContainer.ALIGNMENT_CENTER
+	prof_bar = ProgressBar.new()
+	prof_bar.show_percentage = false
+	prof_bar.custom_minimum_size = Vector2(330, 18)
+	prof_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	prof_bar.add_theme_stylebox_override("background", UI.box(Color(1, 1, 1, 0.16), 9))
+	prof_bar.add_theme_stylebox_override("fill", UI.box(BB.C_GOLD, 9))
+	xr.add_child(prof_bar)
+	prof_xp = UI.label("", 26, Color(1, 1, 1, 0.75), UI.F_BOLD)
+	prof_xp.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	xr.add_child(prof_xp)
+	v.add_child(UI.label("Аватар", 36, Color.WHITE, UI.F_BLACK))
+	prof_avatars = GridContainer.new()
+	prof_avatars.columns = 5
+	prof_avatars.add_theme_constant_override("h_separation", 14)
+	prof_avatars.add_theme_constant_override("v_separation", 14)
+	v.add_child(UI.centered(prof_avatars))
+	v.add_child(UI.label("Рамка", 36, Color.WHITE, UI.F_BLACK))
+	prof_frames = HBoxContainer.new()
+	prof_frames.add_theme_constant_override("separation", 14)
+	v.add_child(UI.centered(prof_frames))
+	v.add_child(UI.label("Награды за уровень", 36, Color.WHITE, UI.F_BLACK))
+	v.add_child(UI.label("За каждый уровень — ключ 🔑, а ещё:", 24, Color(1, 1, 1, 0.6), UI.F_REG))
+	prof_track = VBoxContainer.new()
+	prof_track.add_theme_constant_override("separation", 12)
+	v.add_child(UI.centered(prof_track))
+	var bottom := Control.new()
+	bottom.custom_minimum_size = Vector2(0, 80)
+	v.add_child(bottom)
+	_back_button(s, func(): show_screen("menu"))
+
+
+func open_profile() -> void:
+	var li := Missions.level_info()
+	var lvl: int = li.level
+	# Сбрасываем выбор, если рамка или аватар оказались недоступны (например, после переноса прогресса)
+	if BB.AVATARS[Save.avatar][1] > lvl:
+		Save.avatar = 0
+	if not BB.FRAMES.any(func(f): return f[0] == Save.frame and f[2] <= lvl):
+		Save.frame = "none"
+	prof_av.set_avatar(Save.avatar, Save.frame)
+	prof_title.text = "%s · %s" % [tr("Ур. %d") % lvl, tr(BB.title_for(lvl))]
+	prof_bar.max_value = li.need
+	prof_bar.value = li.cur
+	prof_xp.text = "%d / %d" % [li.cur, li.need]
+	for ch in prof_avatars.get_children():
+		ch.queue_free()
+	for i in BB.AVATARS.size():
+		var open: bool = BB.AVATARS[i][1] <= lvl
+		prof_avatars.add_child(_pick_card(i, "none", open, i == Save.avatar, tr("Ур. %d") % BB.AVATARS[i][1], func():
+			Save.avatar = i
+			open_profile()))
+	for ch in prof_frames.get_children():
+		ch.queue_free()
+	for f in BB.FRAMES:
+		var open: bool = f[2] <= lvl
+		var id: String = f[0]
+		prof_frames.add_child(_pick_card(Save.avatar, id, open, id == Save.frame, tr("Ур. %d") % f[2], func():
+			Save.frame = id
+			open_profile()))
+	for ch in prof_track.get_children():
+		ch.queue_free()
+	var shown := 0
+	for l in range(lvl + 1, lvl + 60):
+		var rw := BB.level_rewards(l)
+		if rw.is_empty():
+			continue
+		var parts := []
+		for r in rw:
+			parts.append(tr(r[1]) % tr(r[2]) if str(r[1]).contains("%s") else "%s %s" % [r[0], tr(r[1])])
+		var row := PanelContainer.new()
+		row.custom_minimum_size = Vector2(600, 0)
+		row.add_theme_stylebox_override("panel", UI.box(Color(0, 0, 0, 0.22), 22, Vector4(24, 14, 24, 14)))
+		var h := UI.hrow(row, 18)
+		var ll := UI.label(tr("Ур. %d") % l, 28, BB.C_GOLD, UI.F_BLACK)
+		ll.custom_minimum_size = Vector2(120, 0)
+		ll.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		h.add_child(ll)
+		var tl := UI.label(", ".join(parts), 25, Color.WHITE, UI.F_BOLD, HORIZONTAL_ALIGNMENT_LEFT)
+		tl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(tl)
+		prof_track.add_child(row)
+		shown += 1
+		if shown >= 6:
+			break
+	show_screen("profile")
+
+
+## Карточка выбора аватара или рамки: закрытая показывает уровень, с которого откроется
+func _pick_card(avatar: int, frame: String, open: bool, current: bool, lock_text: String, cb: Callable) -> Control:
+	var card := PanelContainer.new()
+	var sb := UI.box(Color(0, 0, 0, 0.22), 24, Vector4(10, 10, 10, 8))
+	if current:
+		sb.border_color = BB.C_GOLD
+		sb.set_border_width_all(4)
+	card.add_theme_stylebox_override("panel", sb)
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 2)
+	cv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(cv)
+	var av := Widgets.AvatarView.new(92)
+	av.set_avatar(avatar, frame, not open)
+	cv.add_child(UI.centered(av))
+	var l := UI.label("" if open else lock_text, 18, Color(1, 1, 1, 0.6), UI.F_BOLD)
+	l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	l.custom_minimum_size = Vector2(0, 24)
+	cv.add_child(l)
+	if open:
+		_selectable(card, cb)
+	return card
 
 
 # ---------- Копия прогресса: код восстановления ----------
@@ -1284,7 +1452,7 @@ func flush_daily() -> void:
 
 ## Рейтинг с сервера (тихо, без сообщений об ошибке)
 func refresh_profile() -> void:
-	var r: Dictionary = await Net.request(Save.server, {"t": "hello", "id": Save.player_id, "name": Save.player_name}, "profile", 4.0)
+	var r: Dictionary = await Net.request(Save.server, {"t": "hello", "id": Save.player_id, "name": Save.player_name, "av": Missions.av_info()}, "profile", 4.0)
 	if r.is_empty():
 		return
 	flush_daily()
@@ -1376,7 +1544,7 @@ func _season_from(r: Dictionary) -> void:
 func quick_match() -> void:
 	if not await ensure_connected():
 		return
-	Net.send({"t": "quick", "id": Save.player_id, "name": player_name(), "sim": 1})
+	Net.send({"t": "quick", "id": Save.player_id, "name": player_name(), "sim": 1, "av": Missions.av_info()})
 
 
 func cancel_search() -> void:
@@ -1408,7 +1576,7 @@ func ensure_connected() -> bool:
 func create_room() -> void:
 	if not await ensure_connected():
 		return
-	Net.send({"t": "create", "name": player_name(), "id": Save.player_id})
+	Net.send({"t": "create", "name": player_name(), "id": Save.player_id, "av": Missions.av_info()})
 
 
 func join_room() -> void:
@@ -1418,7 +1586,7 @@ func join_room() -> void:
 		return
 	if not await ensure_connected():
 		return
-	Net.send({"t": "join", "code": code, "name": player_name(), "id": Save.player_id})
+	Net.send({"t": "join", "code": code, "name": player_name(), "id": Save.player_id, "av": Missions.av_info()})
 
 
 func share_room() -> void:

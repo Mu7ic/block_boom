@@ -471,7 +471,7 @@ func _run() -> void:
 	# Призы сезона: стиль за лигу, призы за место
 	Save.set_v("skins", ["classic"])
 	check(BB.prize_for_league(1000, Save.got()) == "", "prize: Bronze gets no prize style")
-	var pz := BB.prize_for_league(1300, Save.got())
+	var pz := BB.prize_for_league(1150, Save.got())
 	check(pz != "" and BB.skin_kind(BB.skin_index(pz)) == "gold", "prize: Gold league gets a Gold style (%s)" % pz)
 	Missions.keys = 0
 	Save.set_v("season_rewarded", "")
@@ -495,6 +495,37 @@ func _run() -> void:
 	g.leave_game()
 	Save.skin = 0
 	main.show_screen("menu")
+
+	# Профиль: звания, аватары и рамки по уровню, сундуки за уровни, новые пороги лиг
+	check(BB.league(1049)[1] == "Бронза" and BB.league(1050)[1] == "Серебро" and BB.league(1300)[1] == "Алмаз", "leagues: new thresholds 1050 / 1120 / 1200 / 1300")
+	check(BB.title_for(1) == "Новичок" and BB.title_for(10) == "Мастер" and BB.title_for(35) == "Легенда", "profile: titles by level")
+	Save.set_v("xp", 0)
+	Save.set_v("lvl_claimed", 1)
+	Missions.keys = 0
+	var xp_to_9 := 0
+	for l in range(1, 9):
+		xp_to_9 += Missions.xp_need(l)
+	Missions.add_xp(xp_to_9)
+	check(Missions.level_info().level == 9 and Missions.keys == 8 + 2 * Missions.KEYS_PER_CHEST, "level: a key per level plus chests at levels 4 and 8 (%d keys)" % Missions.keys)
+	check(Missions.sync_level_rewards() == 0, "level: chests are not granted twice")
+	Save.set_v("lvl_claimed", 1)
+	check(Missions.sync_level_rewards() == 2, "level: chests for levels earned before the update are granted later")
+	Save.avatar = 12
+	Save.frame = "rainbow"
+	main.open_profile()
+	await wait(0.5)
+	check(Save.avatar == 0 and Save.frame == "none", "profile: locked avatar and frame are reset")
+	check(main.prof_title.text.contains("9") and main.prof_track.get_child_count() > 0, "profile: title line and reward track (%s)" % main.prof_title.text)
+	Save.avatar = 7
+	Save.frame = "bronze"
+	main.open_profile()
+	await wait(0.4)
+	check(Save.avatar == 7 and Save.frame == "bronze", "profile: unlocked avatar and frame stay selected")
+	check(Missions.av_info() == {"a": 7, "f": "bronze", "l": 9}, "profile: info sent to the server")
+	await shot("40_profile")
+	main.show_screen("menu")
+	await wait(0.5)
+	await shot("41_menu_avatar")
 
 	# Лучшие игроки (без сервера — сообщение о связи)
 	main.open_top()

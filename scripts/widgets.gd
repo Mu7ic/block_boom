@@ -266,3 +266,49 @@ class TutDemo extends Control:
 					x += UI.F_BOLD.get_string_size(em[i], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + gap
 				draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 		Skins.reset_filters()
+
+
+## Аватар игрока: значок в круге и рамка по уровню
+class AvatarView extends Control:
+	const RING := {"bronze": Color("d9935a"), "silver": Color("cfd8e8"), "gold": Color("ffd84d")}
+	var frame := "none"
+	var d := 96.0
+	var _l: Label
+
+	func _init(size_px := 96.0) -> void:
+		d = size_px
+		custom_minimum_size = Vector2(d, d)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_l = UI.label("", int(d * 0.5))
+		_l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		_l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_l)
+
+	func set_avatar(a: int, f: String, locked := false) -> void:
+		if a < 0 or a >= BB.AVATARS.size():
+			a = 0   # аватар из более новой версии игры — показываем обычный
+		_l.text = "🔒" if locked else str(BB.AVATARS[a][0])
+		_l.modulate.a = 0.5 if locked else 1.0
+		frame = f
+		queue_redraw()
+
+	func _process(_dt: float) -> void:
+		if frame == "rainbow" and is_visible_in_tree():
+			queue_redraw()
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := d * 0.5
+		var w := maxf(2.0, d * 0.075)
+		draw_circle(c, r, Color(0, 0, 0, 0.32), true, -1.0, true)
+		draw_circle(c, r - w, Color(1, 1, 1, 0.1), true, -1.0, true)
+		if RING.has(frame):
+			draw_arc(c, r - w * 0.5, 0.0, TAU, 48, RING[frame], w, true)
+			draw_arc(c, r - w * 1.25, 0.0, TAU, 48, Color(1, 1, 1, 0.35), maxf(1.0, w * 0.22), true)
+		elif frame == "rainbow":
+			var t := Time.get_ticks_msec() / 1000.0
+			for k in 12:
+				var a0 := TAU * k / 12.0 + t * 0.8
+				draw_arc(c, r - w * 0.5, a0, a0 + TAU / 12.0 + 0.03, 6, Color.from_hsv(fposmod(k / 12.0, 1.0), 0.75, 1.0), w, true)

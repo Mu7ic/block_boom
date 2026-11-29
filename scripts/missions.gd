@@ -203,11 +203,33 @@ func level_info() -> Dictionary:
 	return {"level": lvl, "cur": rest, "need": xp_need(lvl)}
 
 
-## Опыт; за каждый новый уровень — ключ
+## Опыт; за каждый новый уровень — ключ, на уровнях из BB.LEVEL_CHESTS — ещё и целый сундук
 func add_xp(n: int) -> void:
 	var before: int = level_info().level
 	Save.set_v("xp", int(Save.get_v("xp", 0)) + n)
 	var after: int = level_info().level
 	if after > before:
 		keys += after - before
+		sync_level_rewards()
 		level_up.emit(after)
+
+
+## Выдать сундуки за уровни, которые ещё не отмечены (в том числе набранные до появления наград).
+## Возвращает число выданных сундуков.
+func sync_level_rewards() -> int:
+	var lvl: int = level_info().level
+	var claimed := int(Save.get_v("lvl_claimed", 1))
+	if lvl <= claimed:
+		return 0
+	var chests := 0
+	for l in range(claimed + 1, lvl + 1):
+		if BB.LEVEL_CHESTS.has(l):
+			chests += 1
+	Save.set_v("lvl_claimed", lvl)
+	keys += chests * KEYS_PER_CHEST
+	return chests
+
+
+## Данные профиля для соперника и таблицы: номер аватара, рамка, уровень
+func av_info() -> Dictionary:
+	return {"a": Save.avatar, "f": Save.frame, "l": level_info().level}

@@ -254,6 +254,15 @@ var bg_theme: String:
 	set(v): set_v("theme", v)
 
 
+# ---------- Профиль: аватар и рамка ----------
+var avatar: int:
+	get: return clampi(int(get_v("avatar", 0)), 0, BB.AVATARS.size() - 1)
+	set(v): set_v("avatar", v)
+var frame: String:
+	get: return get_v("frame", "none")
+	set(v): set_v("frame", v)
+
+
 # ---------- Фон поля ----------
 var board_style: String:
 	get: return get_v("board", "navy")

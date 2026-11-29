@@ -7,7 +7,7 @@ const N := 8
 const GAME_NAME := "Block Boom"
 ## Номер сборки: как version/code в export_presets.cfg и code в site/version.json.
 ## Сервер сообщает последнюю — если она больше, в меню появляется «Есть обновление».
-const BUILD := 10
+const BUILD := 11
 const DOWNLOAD_URL := "https://kyrbo.com/blockboom/"
 const COLORS := [
 	Color("ff5d5d"), Color("ffa93b"), Color("ffd84d"), Color("4fd67a"),
@@ -239,7 +239,7 @@ static func level_stars(moves: int, par: int) -> int:
 
 ## Ключей в награду за сезон — по лиге на его конец (как на сервере, SEASON_KEYS)
 static func season_keys(rating: int) -> int:
-	for row in [[1600, 6], [1400, 4], [1250, 3], [1100, 2]]:
+	for row in [[1300, 6], [1200, 4], [1120, 3], [1050, 2]]:
 		if rating >= row[0]:
 			return row[1]
 	return 1
@@ -260,11 +260,51 @@ static func is_color_str(v) -> bool:
 ## [порог рейтинга, название, значок, цвет]
 const LEAGUES := [
 	[0, "Бронза", "🥉", Color("d9935a")],
-	[1100, "Серебро", "🥈", Color("cfd8e8")],
-	[1250, "Золото", "🥇", Color("ffd84d")],
-	[1400, "Платина", "💠", Color("6fe0e0")],
-	[1600, "Алмаз", "💎", Color("9fb4ff")],
+	[1050, "Серебро", "🥈", Color("cfd8e8")],
+	[1120, "Золото", "🥇", Color("ffd84d")],
+	[1200, "Платина", "💠", Color("6fe0e0")],
+	[1300, "Алмаз", "💎", Color("9fb4ff")],
 ]
+## Пороги подобраны под рейтинг ±10 за бой и недельный сброс: Серебро — 5 побед сверх поражений,
+## Золото — 12, Платина — 20, Алмаз — 30. Те же числа — на сервере (SEASON_KEYS).
+
+
+# ---------- Профиль игрока: аватар, рамка, звание — всё открывается уровнем ----------
+## [значок, с какого уровня доступен]
+const AVATARS := [["🙂", 1], ["😎", 1], ["🐱", 1], ["🐶", 1], ["🐼", 1], ["🐸", 1],
+	["🦊", 3], ["🦁", 5], ["🐲", 10], ["🤖", 15], ["👑", 20], ["🦄", 25], ["🔥", 30]]
+## [id, название, с какого уровня доступна]
+const FRAMES := [["none", "Без рамки", 1], ["bronze", "Бронзовая", 5], ["silver", "Серебряная", 10],
+	["gold", "Золотая", 20], ["rainbow", "Радужная", 30]]
+## [с какого уровня, звание]
+const TITLES := [[1, "Новичок"], [5, "Игрок"], [10, "Мастер"], [20, "Эксперт"], [30, "Легенда"]]
+## На этих уровнях кроме обычного ключа дают целый сундук
+const LEVEL_CHESTS := [4, 8, 12, 16, 20, 25, 30, 40, 50]
+
+
+static func title_for(level: int) -> String:
+	var t: String = TITLES[0][1]
+	for row in TITLES:
+		if level >= row[0]:
+			t = row[1]
+	return t
+
+
+## Что откроется на уровне lvl: список строк для ленты наград (пусто — только обычный ключ)
+static func level_rewards(lvl: int) -> Array:
+	var out := []
+	for row in TITLES:
+		if row[0] == lvl and lvl > 1:
+			out.append(["🎖", "звание «%s»", row[1]])
+	for f in FRAMES:
+		if f[2] == lvl and lvl > 1:
+			out.append(["🖼", "рамка «%s»", f[1]])
+	for a in AVATARS:
+		if a[1] == lvl and lvl > 1:
+			out.append([a[0], "аватар %s", a[0]])
+	if LEVEL_CHESTS.has(lvl):
+		out.append(["🎁", "сундук", ""])
+	return out
 
 
 static func league(rating: int) -> Array:

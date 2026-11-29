@@ -1422,7 +1422,16 @@ func start_online_match(m: Dictionary) -> void:
 		bot.skin = clampi(int(sim.get("skin", 0)), 0, BB.SKINS.size() - 1)
 		_set_bot_skin(bot.skin)
 	render_bot()
-	bot_head.text = ("⚡ " if ranked else "🧑 ") + opp_name
+	# Аватар и уровень соперника (старые версии игры и веб-версия их не присылают)
+	var oa = m.get("opp")
+	var who := "🧑"
+	var lvl_txt := ""
+	if oa is Dictionary:
+		var ai := int(oa.get("a", 0))
+		who = str(BB.AVATARS[ai if ai >= 0 and ai < BB.AVATARS.size() else 0][0])
+		if int(oa.get("l", 0)) > 0:
+			lvl_txt = " · " + tr("Ур. %d") % int(oa.l)
+	bot_head.text = ("⚡ " if ranked else "") + who + " " + opp_name + lvl_txt
 	bot_status.text = tr("готовится…")
 	ov_duel.right.disabled = false
 	ov_duel.right.visible = true
