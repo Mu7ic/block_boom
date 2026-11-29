@@ -10,7 +10,7 @@ const PORT = 8790 + Math.floor(Math.random() * 100);
 const DATA = path.join(os.tmpdir(), `bb-anticheat-${PORT}.json`);
 fs.writeFileSync(DATA, '{"players":{},"daily":{}}');
 const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'server.js')], {
-  env: { ...process.env, PORT, HOST: '127.0.0.1', DATA_FILE: DATA, DURATION_MS: '1200', MAX_NEW_IDS_PER_IP_DAY: '4', BOT_AFTER_MS: '1500', BB_DEBUG: '1' },
+  env: { ...process.env, PORT, HOST: '127.0.0.1', DATA_FILE: DATA, DURATION_MS: '1200', MAX_NEW_IDS_PER_IP_DAY: '4', BOT_AFTER_MS: '1500', BB_DEBUG: '1', LADDER_TTL_MS: '300' },
   stdio: 'ignore',
 });
 
@@ -136,8 +136,11 @@ const board = cells => { const b = Array(64).fill(null); cells.forEach(i => { b[
   old.close();
   const h = await open('10.0.0.61');
   const hello = async () => { h.tx({ t: 'hello', id: id('6'), name: 'H' }); return (await h.rx('profile')).rating; };
+  const table = async () => { h.tx({ t: 'top', id: id('6') }); return (await h.rx('topList')).top; };
+  const before = await table();
   h.tx({ t: 'quick', id: id('6'), name: 'H', sim: 1 });
   let sb = await h.rx('start', 5000);
+  check(before.some(e => e.name === sb.opponent), `соперник «${sb.opponent}» — участник таблицы рейтинга`);
   check(sb.sim && sb.sim.target >= 600 && sb.ranked === true && typeof sb.opponent === 'string' && sb.opponent.length > 1,
     `через 1,5 с — бой с ботом «${sb.opponent}», его итог ${sb.sim && sb.sim.target}`);
   check(sb.sim.pity === false, 'первый бот — обычной силы');
@@ -145,6 +148,10 @@ const board = cells => { const b = Array(64).fill(null); cells.forEach(i => { b[
   h.tx({ t: 'state', score: 40, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
   let eh = await h.rx('end');
   check(eh.you === 40 && eh.them === sb.sim.target && eh.delta < 0, `итог объявляет сервер: ${eh.you}:${eh.them}, рейтинг ${eh.delta}`);
+  await sleep(400);
+  const r0 = before.find(e => e.name === sb.opponent), r1b = (await table()).find(e => e.name === sb.opponent);
+  check(r0 && r1b && [10, 12].includes(r1b.rating - r0.rating) && r1b.games === r0.games + 1,
+    `победа над игроком подняла рейтинг бота: ${r0 && r0.rating} → ${r1b && r1b.rating}`);
   // второе поражение — выходом из боя
   h.tx({ t: 'leave' });
   const r1 = await hello();

@@ -19,18 +19,22 @@ const ask = (msg, want) => new Promise((r, j) => { const w = new WS(`ws://127.0.
   w.on('open', () => w.send(JSON.stringify(msg))); w.on('message', m => { const o = JSON.parse(m); if (o.t === want) { r(o); w.close(); } }); setTimeout(() => j(new Error('нет ответа ' + want)), 4000); });
 setTimeout(async () => {
   const t1 = await ask({ t: 'top', id: id(30) }, 'topList');
-  check(t1.top.length === 100 && t1.total === 100, `в таблице 100 строк: 30 игроков и 70 ботов (всего ${t1.total})`);
+  check(t1.top.length === 100 && t1.total > 100 && t1.total <= 130, `в таблице 100 строк из ${t1.total} участников: игроки и боты наравне`);
   check(t1.top.every((e, i) => i === 0 || t1.top[i - 1].rating >= e.rating), 'строки отсортированы по рейтингу');
   check(t1.top[0].name === 'P30' && t1.top[0].you === true && t1.rank === 1, `лидер — настоящий игрок, его место ${t1.rank}`);
   check(!t1.top.some(e => e.name === 'Old'), 'игрок, не игравший в этом сезоне, в таблицу не попал');
   const names = new Set(t1.top.map(e => e.name));
-  check(names.size === 100 && t1.top.every(e => e.name) && t1.top.filter(e => e.av && e.av.l >= 1).length === 70, `у всех есть имя, у 70 ботов — аватар и уровень (разных имён ${names.size})`);
+  check(names.size === 100 && t1.top.every(e => e.name), `все имена в таблице разные (${names.size})`);
+  const tails = t1.top.filter(e => !/^P[0-9]+$/.test(e.name)).map(e => (e.name.match(/[0-9]+$/) || [''])[0]).filter(x => x);   // без тестовых игроков P1…P30
+  check(new Set(tails).size === tails.length, `ни у каких двух имён нет одинаковых цифр в конце (с цифрами ${tails.length})`);
+  const botRows = t1.top.filter(e => e.av && !/^P[0-9]+$/.test(e.name));
+  check(botRows.length >= 60 && new Set(botRows.map(e => e.rating)).size >= 12, `у ботов разные рейтинги от сыгранных боёв (ботов в сотне ${botRows.length}, разных рейтингов ${new Set(botRows.map(e => e.rating)).size})`);
   const t2 = await ask({ t: 'top', id: id(5) }, 'topList');
   check(t2.at === t1.at, 'второй запрос сразу — тот же готовый список, без пересчёта');
   const mine = t2.top.findIndex(e => e.you) + 1;
   check(mine > 0 && t2.rank === mine, `место игрока P5 совпадает со строкой в списке (${t2.rank})`);
   const pr = await ask({ t: 'hello', id: id(5), name: 'P5' }, 'profile');
-  check(pr.rank === t2.rank && pr.total === 100, `то же место приходит в профиле для страницы онлайн-боя (${pr.rank} из ${pr.total})`);
+  check(pr.rank === t2.rank && pr.total === t2.total, `то же место приходит в профиле для страницы онлайн-боя (${pr.rank} из ${pr.total})`);
   const nw = await ask({ t: 'hello', id: id(500), name: 'New' }, 'profile');
   check(nw.rank === 0, 'у игрока без боёв в сезоне места нет');
   await new Promise(r => setTimeout(r, 1700));

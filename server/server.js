@@ -188,13 +188,26 @@ const seasonId = (ms = Date.now()) => new Date(seasonStart(ms)).toISOString().sl
 // Итоги прошлого сезона: десять лучших по рейтингу среди сыгравших хотя бы один рейтинговый бой.
 // Снимаются один раз — при первом обращении в новом сезоне, пока рейтинг ещё никому не сброшен.
 function snapshotSeason(cur) {
-  if (db.snap && db.snap.season === cur) return;
+  if (db.snap && db.snap.season === cur && db.botSeason === cur) return;
   const prev = seasonId(seasonStart() - 86400000);
-  const top = Object.entries(db.players)
-    .filter(([, q]) => q.season === prev && q.seasonGames > 0)
-    .sort((x, y) => y[1].rating - x[1].rating || y[1].wins - x[1].wins)
-    .slice(0, 10);
-  db.snap = { season: cur, of: prev, top: Object.fromEntries(top.map(([id], i) => [id, i + 1])) };
+  if (!db.snap || db.snap.season !== cur) {
+    // Места считаются среди игроков и ботов вместе: боты — такие же участники сезона
+    const list = Object.entries(db.players)
+      .filter(([, q]) => q.season === prev && q.seasonGames > 0)
+      .map(([id, q]) => ({ id, rating: q.rating, wins: q.wins }));
+    if (db.botSeason === prev) for (const bt of db.bots || []) if (bt.g > 0) list.push({ rating: bt.r, wins: bt.w });
+    list.sort((x, y) => y.rating - x.rating || y.wins - x.wins);
+    const top = {};
+    list.slice(0, 10).forEach((e, i) => { if (e.id) top[e.id] = i + 1; });
+    db.snap = { season: cur, of: prev, top };
+  }
+  // Новый сезон у ботов: рейтинг к стартовому, счётчики боёв с нуля
+  if (Array.isArray(db.bots) && db.botSeason !== cur) {
+    for (const bt of db.bots) { bt.r = START_RATING; bt.g = 0; bt.w = 0; }
+    db.botSimAt = seasonStart();
+  }
+  db.botSeason = cur;
+  saveDb();
 }
 function rollSeason(p) {
   const cur = seasonId();
@@ -471,58 +484,89 @@ function applyRating(a, b, result, outA, outB, sa = 0, sb = 0) {
 // ---------- Таблица рейтинга: сто лучших ----------
 // Таблица пересчитывается не чаще раза в LADDER_TTL (5 минут): сколько бы игроков её ни открывало,
 // сервер сортирует всех один раз, а остальным отдаёт готовый список.
-// В таблицу попадают сыгравшие рейтинговый бой в этом сезоне. Пока их меньше LADDER_BOTS, свободные
-// места занимают боты: у каждого постоянное имя и аватар, рейтинг растёт в течение недели и
-// сбрасывается вместе с сезоном. С каждым новым игроком ботов становится на одного меньше.
+// В таблицу попадают сыгравшие рейтинговый бой в этом сезоне — игроки и боты наравне
+// (про ботов см. ниже: «Боты — постоянные участники рейтинга»).
 const LADDER_TTL = Number(process.env.LADDER_TTL_MS) || 5 * 60 * 1000;
 const LADDER_SIZE = 100;
 const LADDER_BOTS = process.env.LADDER_BOTS !== undefined ? Number(process.env.LADDER_BOTS) : 100;
-const BOT_SUFFIX = ['', '7', '_x', '99', 'Pro', '2010', '_tj', '01', 'X', '_ok', '23', 'YT'];
+// LADDER_BOTS — сколько ботов участвует в рейтинге (не больше, чем ников в BOT_NAMES)
 let ladder = null;
 
 function prng(seed) {   // mulberry32: одинаковая последовательность для одного зерна
   let a = seed >>> 0;
   return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
-// Имена ботов таблицы: первые берутся из списка как есть, дальше к имени добавляется хвост.
-// Считаются один раз и не повторяются.
-const botNames = [];
-function botName(i) {
-  for (let k = botNames.length; k <= i; k++) {
-    const r = prng(5000 + k * 104729);
-    const base = BOT_NAMES[k % BOT_NAMES.length];
-    let name = base;
-    for (let tries = 0; k >= BOT_NAMES.length || botNames.includes(name); tries++) {
-      name = base + BOT_SUFFIX[1 + (Math.floor(r() * (BOT_SUFFIX.length - 1)) + tries) % (BOT_SUFFIX.length - 1)];
-      if (!botNames.includes(name)) break;
-      if (tries > BOT_SUFFIX.length) { name = base + k; break; }
-    }
-    botNames.push(name);
+const botName = i => BOT_NAMES[i % BOT_NAMES.length];
+// ---------- Боты — постоянные участники рейтинга ----------
+// Боты живут в базе (db.bots) столько же, сколько сервер: у каждого свой ник, аватар, уровень
+// и настоящий рейтинг. Рейтинг меняется по тем же правилам, что у игроков: от боёв с игроками
+// (бот-соперник в быстром бою — это бот из этой таблицы) и от боёв ботов между собой, которые
+// сервер разыгрывает раз в BOT_TICK. В конце сезона рейтинг ботов сбрасывается вместе со всеми.
+const BOT_TICK = Number(process.env.BOT_TICK_MS) || 5 * 60 * 1000;
+const botCount = () => Math.min(BOT_NAMES.length, LADDER_BOTS);   // функция: список ников объявлен ниже
+const botInfo = [];   // неизменная часть: ник, профиль, сила, активность
+function botStatic(i) {
+  if (!botInfo[i]) {
+    const who = prng(1000 + i * 7919);
+    const level = 2 + Math.floor(who() * who() * 30);
+    botInfo[i] = {
+      name: botName(i), level,
+      av: { a: Math.floor(who() * (level >= 30 ? 13 : level >= 20 ? 11 : level >= 10 ? 9 : level >= 5 ? 8 : 6)),
+        f: who() < 0.7 ? (level >= 30 ? 'rainbow' : level >= 20 ? 'gold' : level >= 10 ? 'silver' : level >= 5 ? 'bronze' : 'none') : 'none', l: level },
+      skill: 0.1 + 0.85 * who(),                    // чем выше, тем чаще побеждает
+      act: 6 + Math.floor(who() * who() * 55),      // боёв в неделю: большинство играет мало, немногие — много
+    };
   }
-  return botNames[i];
+  return botInfo[i];
 }
-function ladderBot(i, now) {
-  const who = prng(1000 + i * 7919);                       // имя и профиль бота не меняются никогда
-  const name = botName(i);
-  const level = 2 + Math.floor(who() * who() * 30);
-  const av = { a: Math.floor(who() * (level >= 30 ? 13 : level >= 20 ? 11 : level >= 10 ? 9 : level >= 5 ? 8 : 6)),
-    f: who() < 0.7 ? (level >= 30 ? 'rainbow' : level >= 20 ? 'gold' : level >= 10 ? 'silver' : level >= 5 ? 'bronze' : 'none') : 'none', l: level };
-  // Рейтинг: у каждого бота свой потолок на неделю (у большинства невысокий), он подходит к нему к концу сезона
-  const week = prng(Math.floor(seasonStart(now) / 86400000) * 131 + i * 31);
-  const peak = 10 + Math.floor(Math.pow(week(), 1.7) * 330);
-  const prog = Math.min(1, Math.max(0, (now - seasonStart(now)) / (7 * 86400000)));
-  const wobble = Math.sin(now / 3600000 / (3 + (i % 5)) + i) * 6;
-  const rating = START_RATING + 2 * Math.max(0, Math.round((peak * Math.pow(prog, 0.8) + wobble) / 2));
-  return { bot: true, name, av, rating, games: Math.round((rating - START_RATING) / 3) + 2 + (i % 7) };
+function ensureBots() {
+  if (!Array.isArray(db.bots)) db.bots = [];
+  while (db.bots.length < botCount()) db.bots.push({ r: START_RATING, g: 0, w: 0 });
+  if (!db.botSeason) db.botSeason = seasonId();
+}
+// Бой двух ботов: исход по силе, очки — по общим правилам рейтинга
+function botDuel(i, j) {
+  const a = db.bots[i], b = db.bots[j];
+  const pa = 1 / (1 + Math.pow(10, (botStatic(j).skill - botStatic(i).skill) * 2.2));
+  const [w, l] = Math.random() < pa ? [a, b] : [b, a];
+  const [dw, dl] = points(w.r, l.r);
+  w.r += dw; w.w++; w.g++;
+  l.r = Math.max(0, l.r + dl); l.g++;
+}
+// Один круг: каждый бот с вероятностью по своей активности играет с ботом близкого рейтинга
+function botRound() {
+  for (let i = 0; i < botCount(); i++) {
+    if (Math.random() >= botStatic(i).act / (7 * 86400000 / BOT_TICK)) continue;
+    const near = [];
+    for (let j = 0; j < botCount(); j++) if (j !== i) near.push(j);
+    near.sort((x, y) => Math.abs(db.bots[x].r - db.bots[i].r) - Math.abs(db.bots[y].r - db.bots[i].r));
+    botDuel(i, near[Math.floor(Math.random() * Math.min(6, near.length))]);
+  }
+}
+// Догнать время: разыграть все круги, прошедшие с прошлого раза (после простоя или первого запуска —
+// с начала сезона, чтобы таблица не была пустой)
+function simBots() {
+  ensureBots();
+  const now = Date.now(), cur = seasonId(now);
+  if (db.botSeason !== cur) snapshotSeason(cur);            // новый сезон: итоги и сброс ботов
+  const from = Math.max(db.botSimAt || 0, seasonStart(now));
+  const rounds = Math.min(2100, Math.floor((now - from) / BOT_TICK));
+  for (let k = 0; k < rounds; k++) botRound();
+  if (rounds > 0) { db.botSimAt = from + rounds * BOT_TICK; saveDb(); }
+}
+function ladderBots() {
+  ensureBots();
+  return db.bots.slice(0, botCount()).map((b, i) => ({ bot: true, idx: i, name: botStatic(i).name, av: botStatic(i).av, rating: b.r, games: b.g }));
 }
 function buildLadder() {
   const now = Date.now(), cur = seasonId();
   const real = Object.entries(db.players)
     .filter(([, p]) => p.season === cur && p.seasonGames > 0)
     .map(([id, p]) => ({ id, name: p.name, rating: p.rating, games: p.seasonGames, av: p.av || undefined }));
-  const bots = [];
-  for (let i = 0; i < Math.max(0, LADDER_BOTS - real.length); i++) bots.push(ladderBot(i, now));
-  const all = real.concat(bots).sort((x, y) => y.rating - x.rating || y.games - x.games);
+  simBots();
+  const bots = ladderBots();
+  // В таблице — игроки и боты, сыгравшие в этом сезоне
+  const all = real.concat(bots.filter(e => e.games > 0)).sort((x, y) => y.rating - x.rating || y.games - x.games);
   ladder = { at: now, top: all.slice(0, LADDER_SIZE), ratings: all.map(x => x.rating), bots, total: all.length };
   return ladder;
 }
@@ -547,9 +591,27 @@ function placeOf(p) {
 const BOT_AFTER_MS = Number(process.env.BOT_AFTER_MS) || 10000;
 const NEWBIE_GAMES = 20;             // до стольких боёв игрок считается новичком
 const BOT_START_AVG = 9000;          // счёт, от которого считаем силу бота, пока у игрока нет своих боёв
-const BOT_NAMES = ['Алекс', 'Мария', 'Тимур', 'Лейла', 'Данияр', 'Соня', 'Артём', 'Камила', 'Рустам', 'Вика', 'Нодир', 'Аня',
-  'Фарход', 'Катя', 'Бахтиёр', 'Оля', 'Саша', 'Зарина', 'Макс', 'Диана', 'Shark', 'Luna', 'Neo', 'Kira', 'Max77', 'Nika',
-  'Leo', 'Mila', 'Timka', 'Dasha', 'Falcon', 'Sunny', 'Zed', 'Alina', 'Rex', 'Vera', 'Bobur', 'Yuki', 'Tom', 'Emi'];
+// Ники ботов составлены вручную и все разные: без общих приставок и повторяющихся цифр,
+// иначе в таблице лучших боты узнаются с первого взгляда. Каждому боту таблицы — свой ник.
+const BOT_NAMES = [
+  'Алекс', 'Мария', 'Тимур', 'Лейла', 'Данияр', 'Соня', 'Артём', 'Камила', 'Рустам', 'Вика',
+  'Нодир', 'Аня', 'Фарход', 'Катя', 'Бахтиёр', 'Оля', 'Саша', 'Зарина', 'Макс', 'Диана',
+  'Shark', 'Luna', 'Neo', 'Kira', 'Nika', 'Leo', 'Mila', 'Timka', 'Dasha', 'Falcon',
+  'Sunny', 'Zed', 'Alina', 'Rex', 'Vera', 'Bobur', 'Yuki', 'Tom', 'Emi', 'Parviz',
+  'Шахзод', 'Мадина', 'Далер', 'Ситора', 'Фируз', 'Нигина', 'Умед', 'Малика', 'Сухроб', 'Гулноз',
+  'Ислом', 'Сабина', 'Джамшед', 'Амина', 'Эрадж', 'Лола', 'Комрон', 'Шабнам', 'Азиз', 'Манижа',
+  'dilshod_tj', 'mehrona', 'fara_05', 'anvar.k', 'sitorai', 'Zafar88', 'tahmina.', 'bekzod_uz', 'Nargiz', 'ruslan4ik',
+  'Lenochka', 'Dimon_K', 'ksu_sha', 'Vadim1993', 'Polina_S', 'igor.pro', 'Nastya17', 'serega_nn', 'Olga_M', 'tanya.ru',
+  'Pasha2007', 'YuliaK', 'anton_spb', 'Marik', 'egor_ka', 'Liza03', 'Slavik77', 'Kristi_', 'Roma_R', 'denchik',
+  'xXKomronXx', 'NightOwl', 'PixelFox', 'blok_master', 'TetrisKing', 'LineHunter', 'CubeNinja', 'MrBoom', 'QueenB', 'combo_cat',
+  'lucky13', 'SilentWolf', 'IceTea', 'RedPanda', 'StarDust', 'BlueMoon', 'Rocket_M', 'TurboSnail', 'HappyFrog', 'Mr_Zero',
+  'NoMercy44', 'OneMoreTry', 'GoldFish', 'PapaJohn', 'mama_dzhan', 'BabaYaga', 'Dedushka52', 'Tigr_A', 'Bars_D', 'Sokol',
+  'Aziz2011', 'Farida_', 'Jasur.T', 'Malika_S', 'Sherzod1', 'Nilufar', 'Otabek_', 'Dilnoza', 'Sardor9', 'Kamola',
+  'Javohir', 'Madi_KZ', 'Aigerim', 'Daniyar_A', 'Aruzhan', 'Nursultan8', 'Ayaulym', 'Erlan_K', 'Zhanel', 'Arman.B',
+  'Dinara_', 'Timur_Alm', 'Saule', 'Bolat76', 'Gulim', 'Mehmet34', 'Elif_K', 'Can_Y', 'Zeynep', 'Emre06',
+  'Ali_Rza', 'Sara_M', 'Omid', 'Reza_T', 'Mina.F', 'Ahmad_K', 'Fatima_Z', 'Yusuf61', 'Maryam_', 'Hasan_B',
+  'Lucas_P', 'Sofia.G', 'Mateo', 'Emma_L', 'Noah2012',
+];
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 // Профиль бота — примерно как у игрока: уровень рядом, рамка и аватар по этому уровню
@@ -564,9 +626,9 @@ function botAv(av) {
 // в списке лучших), а если ботов в таблице уже нет — случайное имя
 function pickBot(p, ws) {
   const near = getLadder().bots.slice().sort((x, y) => Math.abs(x.rating - p.rating) - Math.abs(y.rating - p.rating)).slice(0, 8);
-  if (!near.length) return { name: BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)], rating: Math.max(0, p.rating + Math.round(rnd(-40, 40))), av: botAv(ws.av) };
+  if (!near.length) return { name: BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)], rating: Math.max(0, p.rating + Math.round(rnd(-40, 40))), av: botAv(ws.av), skill: 0.5 };
   const b = near[Math.floor(Math.random() * near.length)];
-  return { name: b.name, rating: b.rating, av: b.av };
+  return { idx: b.idx, name: b.name, rating: db.bots[b.idx].r, av: b.av, skill: botStatic(b.idx).skill };
 }
 
 function startBotMatch(ws, pity) {
@@ -585,7 +647,9 @@ function startBotRound(room) {
   const ws = room.players[0], p = db.players[ws.pid], bot = room.bot;
   clearTimeout(room.endTimer); clearTimeout(room.botLeave);
   // Обычный бот — на уровне игрока (выигрывает примерно половину), бот для новичка после поражений — слабее
-  const k = bot.pity ? rnd(0.4, 0.7) : rnd(0.7, 1.3);
+  // (сильный бот набирает больше)
+  const k = bot.pity ? rnd(0.4, 0.7) : rnd(0.75, 1.05) + (bot.skill - 0.5) * 0.5;
+  if (bot.idx !== undefined) bot.rating = db.bots[bot.idx].r;   // рейтинг бота на начало этого боя
   bot.target = Math.max(600, Math.round((p.avg || BOT_START_AVG) * k / 10) * 10);
   room.state = 'playing';
   room.rated = true;
@@ -608,7 +672,16 @@ function finishBot(room, left = false) {
   if (!p) return;
   const sa = room.scores.get(ws) || 0, sb = room.bot.target;
   const won = left ? false : sa > sb ? true : sa < sb ? false : null;
+  const before = p.rating;
   const delta = settle(p, won, room.bot.rating, left ? 0 : sa);
+  // Бот — такой же участник рейтинга: победа и поражение меняют и его очки
+  const bt = room.bot.idx !== undefined && db.bots[room.bot.idx];
+  if (bt) {
+    bt.g++;
+    if (won === true) bt.r = Math.max(0, bt.r + points(before, bt.r)[1]);
+    else if (won === false) { bt.r += points(bt.r, before)[0]; bt.w++; }
+    saveDb();
+  }
   if (won === true) room.bot.pity = false;
   if (left) return;
   send(ws, { t: 'end', you: sa, them: sb, rating: p.rating, delta });
@@ -902,6 +975,8 @@ setInterval(() => {
 }, 25000);
 
 if (!process.env.STATS_KEY) saveDb();   // ключ статистики создан при первом запуске — сохраняем
+simBots();                               // боты догоняют время, пока сервер был выключен
+setInterval(simBots, BOT_TICK);
 server.listen(PORT, HOST, () => {
   console.log(`Block Boom сервер: http://localhost:${PORT}  (WebSocket: /ws)`);
 });
