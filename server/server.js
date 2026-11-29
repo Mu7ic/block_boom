@@ -648,7 +648,8 @@ function startBotRound(room) {
   clearTimeout(room.endTimer); clearTimeout(room.botLeave);
   // Обычный бот — на уровне игрока (выигрывает примерно половину), бот для новичка после поражений — слабее
   // (сильный бот набирает больше)
-  const k = bot.pity ? rnd(0.4, 0.7) : rnd(0.75, 1.05) + (bot.skill - 0.5) * 0.5;
+  // игроку с рейтингом ниже стартового — самый слабый соперник
+  const k = bot.pity ? (p.rating < START_RATING ? rnd(0.3, 0.55) : rnd(0.4, 0.7)) : rnd(0.75, 1.05) + (bot.skill - 0.5) * 0.5;
   if (bot.idx !== undefined) bot.rating = db.bots[bot.idx].r;   // рейтинг бота на начало этого боя
   bot.target = Math.max(600, Math.round((p.avg || BOT_START_AVG) * k / 10) * 10);
   room.state = 'playing';
@@ -682,7 +683,7 @@ function finishBot(room, left = false) {
     else if (won === false) { bt.r += points(bt.r, before)[0]; bt.w++; }
     saveDb();
   }
-  if (won === true) room.bot.pity = false;
+  if (won === true && p.rating >= START_RATING) room.bot.pity = false;   // реванш: слабым бот остаётся, пока игрок ниже стартового
   if (left) return;
   send(ws, { t: 'end', you: sa, them: sb, rating: p.rating, delta });
   // Не дождавшись реванша, бот «уходит», как ушёл бы человек
@@ -807,7 +808,10 @@ wss.on('connection', (ws, req) => {
         ws.name = cleanName(m.name);
         ws.av = cleanAv(m.av);
         if (ws.av) p.av = ws.av;
-        const pity = !!m.sim && p.games < NEWBIE_GAMES && (p.lossStreak || 0) >= (p.pityAt || 2);
+        // Слабого бота без ожидания получают: новичок после серии поражений и любой, чей рейтинг
+        // опустился ниже стартового, — чтобы отыграться и не проваливаться дальше
+        const low = p.rating < START_RATING;
+        const pity = !!m.sim && (low || (p.games < NEWBIE_GAMES && (p.lossStreak || 0) >= (p.pityAt || 2)));
         queue.push({ ws, since: Date.now(), sim: !!m.sim, pity, botAt: Date.now() + (pity ? rnd(0.3, 0.6) * BOT_AFTER_MS : BOT_AFTER_MS) });
         send(ws, { ...publicProfile(p), t: 'queued' });
         matchQueue();
