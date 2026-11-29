@@ -7,7 +7,7 @@ const N := 8
 const GAME_NAME := "Block Boom"
 ## Номер сборки: как version/code в export_presets.cfg и code в site/version.json.
 ## Сервер сообщает последнюю — если она больше, в меню появляется «Есть обновление».
-const BUILD := 9
+const BUILD := 10
 const DOWNLOAD_URL := "https://kyrbo.com/blockboom/"
 const COLORS := [
 	Color("ff5d5d"), Color("ffa93b"), Color("ffd84d"), Color("4fd67a"),
@@ -70,7 +70,69 @@ const SKINS := [
 	["heart", "Сердечки 💖"],
 	["matrix", "Матрица"],
 	["pizza", "Пицца 🍕"],
+	# Редкие стили из сундука
+	["brick", "Кирпичи 🧱", "chest"],
+	["plaid", "Шотландка", "chest"],
+	["gum", "Жвачка", "chest"],
+	["plate", "Броня", "chest"],
+	["paper", "Оригами", "chest"],
+	# Призовые: за лигу в конце сезона (в сундуках их нет)
+	["crystal", "Кристалл 💠", "silver"],
+	["chrome", "Хром", "silver"],
+	["target", "Мишень 🎯", "silver"],
+	["stripes", "Леденец", "silver"],
+	["dice", "Кости 🎲", "silver"],
+	["frost", "Иней ❄️", "silver"],
+	["honey", "Соты 🍯", "gold"],
+	["stained", "Витраж", "gold"],
+	["star", "Звезда ⭐", "gold"],
+	["moon", "Луна 🌙", "gold"],
+	["royal", "Королевский 👑", "gold"],
+	["circuit", "Микросхема", "platinum"],
+	["aurora", "Сияние", "platinum"],
+	["flame", "Пламя 🔥", "platinum"],
+	["plasma", "Плазма", "platinum"],
+	["lava", "Лава 🌋", "diamond"],
+	["obsidian", "Обсидиан", "diamond"],
+	["rainbow", "Радуга 🌈", "diamond"],
+	# Призовые: за место в рейтинге сезона
+	["void", "Чёрная дыра", "top3"],
+	["champion", "Чемпион 🏆", "top1"],
 ]
+## Первые 20 стилей открываются игрой (3+ линии за ход) и сундуком; дальше — редкие и призовые
+const BASE_SKINS := 20
+## За что дают призовой стиль: лига (порог рейтинга как в LEAGUES) или место в сезоне
+const PRIZE_TIERS := ["silver", "gold", "platinum", "diamond"]
+const PRIZE_HINT := {"silver": "🥈 лига Серебро", "gold": "🥇 лига Золото", "platinum": "💠 лига Платина",
+	"diamond": "💎 лига Алмаз", "top3": "🏅 топ-3 сезона", "top1": "🏆 1-е место сезона", "chest": "🎁 редкий, из сундука"}
+
+
+## "" — обычный стиль, "chest" — редкий из сундука, иначе — призовой (лига или место)
+static func skin_kind(i: int) -> String:
+	return SKINS[i][2] if SKINS[i].size() > 2 else ""
+
+
+## Номер лиги 0…4 по рейтингу (Бронза…Алмаз)
+static func league_index(rating: int) -> int:
+	return LEAGUES.find(league(rating))
+
+
+## Призовой стиль за лигу: случайный ещё не открытый из своей лиги, а если там всё собрано — из лиг ниже
+static func prize_for_league(rating: int, got: Array) -> String:
+	for tier in range(league_index(rating) - 1, -1, -1):
+		var pool := []
+		for sk in SKINS:
+			if sk.size() > 2 and sk[2] == PRIZE_TIERS[tier] and not got.has(sk[0]):
+				pool.append(sk[0])
+		if not pool.is_empty():
+			return pool[randi() % pool.size()]
+	return ""
+
+
+# ---------- Тема недели: меняется вместе с сезоном (понедельник, UTC) ----------
+static func week_theme() -> Array:
+	var week := int((Time.get_unix_time_from_system() / 86400.0 + 3.0) / 7.0)
+	return WORLDS[week % WORLDS.size()]
 
 ## Разобранные фигуры: {cells: Array[Vector2i(r, c)], h, w, base: int (битовая маска в углу поля)}
 static var SHAPES: Array = _build_shapes()
@@ -245,7 +307,31 @@ const THEMES := [
 	["forest", "Лес", Color("0f3328"), Color("2c6236")],
 	["space", "Космос", Color("07071c"), Color("281450")],
 	["candy", "Карамель", Color("5c2463"), Color("c2557f")],
+	["mint", "Мята", Color("0c3b3a"), Color("2aa38a")],
+	["storm", "Гроза", Color("141a26"), Color("3f5873")],
+	# редкие
+	["aurora", "Сияние", Color("07162e"), Color("3a2a8c"), true],
+	["ember", "Угли", Color("2a0a08"), Color("b5451b"), true],
+	["royal", "Королевский", Color("1f0f3d"), Color("7b2fb0"), true],
 ]
+
+# ---------- Фон игрового поля (награды из сундука) ----------
+## [id, название, цвет поля, цвет пустой клетки, редкий]
+const BOARDS := [
+	["navy", "Классика", Color("131a3d"), Color("1d2757")],
+	["graphite", "Графит", Color("17181c"), Color("26282f")],
+	["plum", "Слива", Color("2a1238"), Color("3d1d52")],
+	["teal", "Лагуна", Color("0b2c33"), Color("12424b")],
+	["wine", "Вишня", Color("33101a"), Color("4a1a28"), true],
+	["gold", "Золото", Color("3a2a08"), Color("57400f"), true],
+]
+
+
+static func board_def(id: String) -> Array:
+	for b in BOARDS:
+		if b[0] == id:
+			return b
+	return BOARDS[0]
 
 
 static func theme_def(id: String) -> Array:

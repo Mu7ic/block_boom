@@ -12,6 +12,8 @@ var pad := 14.0
 var radius := 0.125
 var corner := 28.0
 var show_fruits := true
+var board_col := BB.C_BOARD   ## фон поля и пустые клетки — награда «фон поля» у игрока
+var cell_col := BB.C_CELL
 
 var preview := {}            ## idx → {c, f} — фигура, которую держат над полем
 var willclear := {}          ## idx → Color — линии, которые исчезнут
@@ -123,12 +125,12 @@ func _draw() -> void:
 		Skins.rrect(self, br.grow(7.0 * k), Color(BB.C_GOLD, k), corner + 6.0)
 	else:
 		Skins.rrect(self, Rect2(br.position + Vector2(0, 16), br.size), Color(0, 0, 0, 0.25), corner)
-	Skins.rrect(self, br, BB.C_BOARD, corner)
+	Skins.rrect(self, br, board_col, corner)
 
 	for idx in N * N:
 		var p := cell_pos(idx) + off
 		Skins.reset_filters()
-		Skins.rrect(self, Rect2(p, Vector2(cell, cell)), BB.C_CELL, cell * radius)
+		Skins.rrect(self, Rect2(p, Vector2(cell, cell)), cell_col, cell * radius)
 		var wave := (idx % N) + (idx / N)
 		var cur = cells[idx]
 		var a: Dictionary = _anims.get(idx, {})

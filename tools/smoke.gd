@@ -238,11 +238,11 @@ func _run() -> void:
 	check(ml.size() == 3, "missions: 3 today")
 	print("missions: ", ml.map(func(m): return "%s %d/%d" % [m.id, m.prog, m.target]))
 	Missions.keys = 3
-	var before := Save.got().size() + Save.effects_got().size() + Save.themes_got().size()
+	var before := Save.got().size() + Save.effects_got().size() + Save.themes_got().size() + Save.boards_got().size()
 	main.open_missions()
 	await wait(0.3)
 	main.open_chest()
-	check(Save.got().size() + Save.effects_got().size() + Save.themes_got().size() == before + 1 and Missions.keys == 0, "missions: chest gives a reward")
+	check(Save.got().size() + Save.effects_got().size() + Save.themes_got().size() + Save.boards_got().size() == before + 1 and Missions.keys == 0, "missions: chest gives a reward")
 	await wait(0.4)
 	await shot("19_missions")
 
@@ -447,6 +447,53 @@ func _run() -> void:
 	main.do_restore()
 	check(main.bk_status.text != "", "backup: short code is rejected with a hint")
 	await shot("37_backup")
+	main.show_screen("menu")
+
+	# Сундуки: редкие награды и гарантия; призовых стилей в сундуке нет
+	var pool0 := Missions.chest_pool()
+	check(pool0.any(func(x): return x.rare) and pool0.any(func(x): return x.kind == "board"), "chest: pool has rare items and board backgrounds")
+	check(not pool0.any(func(x): return x.kind == "skin" and BB.skin_kind(BB.skin_index(x.id)) not in ["", "chest"]), "chest: prize styles are never in a chest")
+	Save.set_v("chest_dry", Missions.RARE_PITY - 1)
+	Missions.keys = Missions.KEYS_PER_CHEST
+	var rr := Missions.open_chest()
+	check(rr.rare and int(Save.get_v("chest_dry", -1)) == 0, "chest: rare reward is guaranteed after %d dry chests (%s)" % [Missions.RARE_PITY - 1, rr.id])
+	var rares := 0
+	for k in 400:
+		Save.set_v("chest_dry", 0)
+		Save.set_v("skins", ["classic"])
+		Save.set_v("themes", ["night"])
+		Save.set_v("boards", ["navy"])
+		Save.set_v("effects", ["confetti"])
+		Missions.keys = Missions.KEYS_PER_CHEST
+		if Missions.open_chest().rare:
+			rares += 1
+	check(rares > 25 and rares < 110, "chest: rare chance is about 15%% (%d of 400)" % rares)
+	# Призы сезона: стиль за лигу, призы за место
+	Save.set_v("skins", ["classic"])
+	check(BB.prize_for_league(1000, Save.got()) == "", "prize: Bronze gets no prize style")
+	var pz := BB.prize_for_league(1300, Save.got())
+	check(pz != "" and BB.skin_kind(BB.skin_index(pz)) == "gold", "prize: Gold league gets a Gold style (%s)" % pz)
+	Missions.keys = 0
+	Save.set_v("season_rewarded", "")
+	main._season_from({"reward": {"season": "2026-11-23", "rating": 1650, "keys": 6, "rank": 1}})
+	var gotp := Save.got()
+	check(gotp.has("champion") and gotp.has("void") and gotp.any(func(id): return BB.skin_kind(BB.skin_index(id)) == "diamond"),
+		"season: 1st place in Diamond gets Champion, Black hole and a Diamond style")
+	check(Missions.keys == 6 + Missions.KEYS_PER_CHEST, "season: league keys plus a chest for the top 10 (%d keys)" % Missions.keys)
+	await shot("38_season_reward")
+	Missions.keys = 0
+	main._season_from({"reward": {"season": "2026-11-23", "rating": 1650, "keys": 6, "rank": 1}})
+	check(Missions.keys == 0, "season: the same reward is never granted twice")
+	check(BB.week_theme().size() == 5, "week theme: picked from the worlds (%s)" % BB.week_theme()[0])
+	Save.skin = BB.skin_index("champion")
+	g.start_game("classic")
+	await wait(0.5)
+	for k in 6:
+		await play_one(g)
+	await wait(0.4)
+	await shot("39_prize_skin")
+	g.leave_game()
+	Save.skin = 0
 	main.show_screen("menu")
 
 	# Лучшие игроки (без сервера — сообщение о связи)

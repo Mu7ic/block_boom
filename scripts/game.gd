@@ -192,6 +192,8 @@ func _overlay(title: String, left: String, right: String) -> Dictionary:
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(dim)
 	var v := UI.center_box(root, 22)
+	var art := ResultArt.new()
+	v.add_child(UI.centered(art))
 	var t := UI.label(title, 56, Color.WHITE, UI.F_BLACK)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t.custom_minimum_size = Vector2(640, 0)
@@ -208,7 +210,7 @@ func _overlay(title: String, left: String, right: String) -> Dictionary:
 	sh.add_theme_stylebox_override("normal", UI.box(Color(1, 1, 1, 0.1), 999, Vector4(30, 0, 30, 0)))
 	sh.pressed.connect(share_result)
 	v.add_child(UI.centered(sh))
-	return {"root": root, "title": t, "text": txt, "left": l, "right": r, "share": sh, "box": v, "row": row}
+	return {"root": root, "title": t, "text": txt, "left": l, "right": r, "share": sh, "box": v, "row": row, "dim": dim, "art": art}
 
 
 ## Текст результата в буфер обмена — вставить в любой мессенджер
@@ -231,8 +233,14 @@ func share_result() -> void:
 	main.toast(tr("Скопировано — отправь друзьям") + "\n\n" + txt)
 
 
-func _show_overlay(o: Dictionary) -> void:
+## mood: "win" / "lose" / "" — экран итогов красится в цвета темы и показывает блоки в стиле игрока
+func _show_overlay(o: Dictionary, mood := "") -> void:
 	main.hide_toast()
+	var cols: Array = main.bg_colors()
+	var base: Color = cols[0]
+	o.dim.color = Color(base.darkened(0.6), 0.86) if mood != "lose" else Color(base.darkened(0.75).lerp(Color("14141a"), 0.4), 0.9)
+	o.title.add_theme_color_override("font_color", BB.C_GOLD if mood == "win" else Color.WHITE)
+	o.art.setup(skin_idx, mood)
 	o.root.visible = true
 	o.root.modulate.a = 0.0
 	o.root.create_tween().tween_property(o.root, "modulate:a", 1.0, 0.3)
@@ -643,6 +651,9 @@ func start_game(m: String, n := 1, resume := false) -> void:
 		refill()
 	main.show_screen("game")
 	apply_skin(Save.skin, false)
+	var bd := BB.board_def(Save.board_style)
+	board_view.board_col = bd[2]
+	board_view.cell_col = bd[3]
 	_refresh_mute()
 	_layout()
 	render_hud()
@@ -848,7 +859,8 @@ func place(i: int, p: Dictionary, r: int, c: int) -> void:
 		# 3 и больше линий за один ход — новый стиль блоков
 		if n >= 3:
 			gen.since = 0
-			var nxt := (skin_idx + 1) % BB.SKINS.size()   # стили идут по порядку
+			# Обычные стили идут по порядку; редкий или призовой стиль игрок выбрал сам — его не меняем
+			var nxt := (skin_idx + 1) % BB.BASE_SKINS if skin_idx < BB.BASE_SKINS else skin_idx
 			later(0.65, func():
 				apply_skin(nxt)
 				board_view.flash()
@@ -915,7 +927,7 @@ func place(i: int, p: Dictionary, r: int, c: int) -> void:
 				hint += "  ·  " + tr("на ★★★ — не больше %d") % level_par
 			_set_text(ov_win, stars + "\n" + tr("Уровень %d — все фрукты собраны") % level + "\n[font_size=28]" + hint + "[/font_size]")
 			ov_win.right.visible = true
-			_show_overlay(ov_win)
+			_show_overlay(ov_win, "win")
 			Audio.sfx("win")
 			Audio.buzz([40, 60, 40, 60, 120]))
 		return
@@ -968,7 +980,7 @@ func _after_move(max_delay: float, ev: Dictionary) -> void:
 			# «Нет ходов» в Аркаде читалось как «кончился лимит ходов» — говорим прямо, что случилось
 			ov_lose.title.text = tr("Фигуры не помещаются") if mode == "arcade" else tr("Нет ходов")
 			ov_lose.revive.visible = mode == "classic" and not revive_used
-			_show_overlay(ov_lose)
+			_show_overlay(ov_lose, "lose")
 			Audio.sfx("lose")
 			Audio.buzz(200))
 
@@ -1129,7 +1141,7 @@ func apply_bot_move(mv: Dictionary) -> void:
 		if n >= 3:
 			bot.gen.since = 0
 			# У бота свой стиль — меняется только от его собственных 3+ линий
-			bot.skin = (bot.skin + 1) % BB.SKINS.size()
+			bot.skin = (bot.skin + 1) % BB.BASE_SKINS
 			later(0.5, func():
 				if not bot.is_empty():
 					_set_bot_skin(bot.skin)
@@ -1281,7 +1293,7 @@ func end_duel() -> void:
 		Missions.add_xp(Missions.XP_WIN)
 	_set_text(ov_duel, tr("Ты [b]%d[/b] : [b]%d[/b] Бот") % [you, them])
 	later(0.5, func():
-		_show_overlay(ov_duel)
+		_show_overlay(ov_duel, "win" if you > them else ("lose" if you < them else ""))
 		_result_sound(you, them, false))
 
 
@@ -1397,6 +1409,9 @@ func start_online_match(m: Dictionary) -> void:
 	start_game("online")
 	# Быстрый бой может идти без рейтинга — сервер сообщает почему; повторяем это и в итогах боя
 	unranked_why = str(m.get("why", ""))
+	if ranked:
+		var wt := BB.week_theme()
+		main.set_bg([wt[2], wt[3]])   # рейтинговые бои идут на фоне темы недели
 	if unranked_why != "":
 		later(4.0, func(): main.toast(_why_text()))
 	# Соперника не нашлось — сервер прислал бой с ботом: его поле ведёт сама игра
@@ -1454,7 +1469,7 @@ func end_online(you: int, them: int, note: String, rm := {}) -> void:
 	ov_duel.right.disabled = note != ""
 	ov_duel.right.visible = note == ""
 	later(0.4, func():
-		_show_overlay(ov_duel)
+		_show_overlay(ov_duel, "win" if note != "" or you > them else ("lose" if you < them else ""))
 		_result_sound(you, them, note != ""))
 
 
@@ -1563,6 +1578,47 @@ func _update_moves() -> void:
 	var limit := level_par if st == 3 else ceili(level_par * 1.5)
 	moves_stars.text = "★".repeat(st) + ("  " + tr("до %d") % limit if st > 1 else "")
 	moves_stars.modulate = Color.WHITE if st == 3 else Color(1, 1, 1, 0.75)
+
+
+## Блоки в стиле игрока над итогами: при победе подпрыгивают в цвете, при поражении — серые и осевшие
+class ResultArt extends Control:
+	const S := 76.0
+	const GAP := 10.0
+	var skin := 0
+	var mood := ""
+	var t0 := 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(5 * S + 4 * GAP, S + 44)
+
+	func setup(sk: int, m: String) -> void:
+		skin = sk
+		mood = m
+		t0 = Time.get_ticks_msec() / 1000.0
+		visible = m != ""
+		queue_redraw()
+
+	func _process(_dt: float) -> void:
+		if is_visible_in_tree():
+			queue_redraw()
+
+	func _draw() -> void:
+		var t := Time.get_ticks_msec() / 1000.0 - t0
+		for k in 5:
+			var x := k * (S + GAP)
+			var y := 30.0
+			var sc := minf(1.0, maxf(0.0, t * 4.0 - k * 0.35))   # блоки появляются по очереди
+			Skins.reset_filters()
+			if mood == "win":
+				y -= absf(sin(t * 3.2 - k * 0.6)) * 22.0
+			else:
+				Skins.GRAY = 0.9
+				Skins.BRIGHT = 0.7
+				y += [6.0, 14.0, 2.0, 16.0, 8.0][k]
+			var off := S * (1.0 - sc) * 0.5
+			Skins.block(self, Vector2(x + off, y + off), S * sc, BB.COLORS[(k * 3 + 1) % BB.COLORS.size()], skin, t0 + t, k)
+		Skins.reset_filters()
 
 
 # ---------- Серия комбо на экране ----------

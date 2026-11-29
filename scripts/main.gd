@@ -31,6 +31,8 @@ var login_root: Control
 var login_grid: GridContainer
 var login_btn: Button
 var season_l: Label
+var week_l: Label
+var board_grid: GridContainer
 var cloud_btn: Button
 var cloud_dot: Control
 var bk_code_l: Label
@@ -149,6 +151,14 @@ func _draw() -> void:
 		c2 = bg_override[0]
 	draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(s.x, 0), s, Vector2(0, s.y)]),
 		PackedColorArray([c1, c1.lerp(c2, 0.45), c2, c1.lerp(c2, 0.55)]))
+
+
+## Текущие цвета фона [верх, низ]: тема игрока или фон мира / темы недели
+func bg_colors() -> Array:
+	if bg_override.size() == 2:
+		return [bg_override[1], bg_override[0]]
+	var th := BB.theme_def(Save.bg_theme)
+	return [th[2], th[3]]
 
 
 func set_bg(cols: Array) -> void:
@@ -521,6 +531,15 @@ func _build_collection() -> void:
 	theme_grid.add_theme_constant_override("v_separation", 16)
 	v.add_child(UI.centered(theme_grid))
 	v.add_child(UI.centered(UI.label("Новые фоны — тоже в сундуке 🎁", 25, Color(1, 1, 1, 0.6), UI.F_REG)))
+	var sp5 := Control.new()
+	sp5.custom_minimum_size = Vector2(0, 16)
+	v.add_child(sp5)
+	v.add_child(UI.label("Фон поля", 40, Color.WHITE, UI.F_BLACK))
+	board_grid = GridContainer.new()
+	board_grid.columns = 3
+	board_grid.add_theme_constant_override("h_separation", 16)
+	board_grid.add_theme_constant_override("v_separation", 16)
+	v.add_child(UI.centered(board_grid))
 	var sp4 := Control.new()
 	sp4.custom_minimum_size = Vector2(0, 40)
 	v.add_child(sp4)
@@ -554,7 +573,10 @@ func open_collection() -> void:
 			var lock := UI.label("🔒", 38)
 			lock.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 			prev.add_child(lock)
-		var nm := UI.label(BB.SKINS[i][1] if open else "???", 20, Color(1, 1, 1, 0.9 if open else 0.4), UI.F_BOLD)
+		var kind := BB.skin_kind(i)
+		var nm := UI.label(BB.SKINS[i][1] if open else (BB.PRIZE_HINT[kind] if kind != "" else "???"), 20, Color(1, 1, 1, 0.9 if open else 0.55), UI.F_BOLD)
+		if not open and kind != "" and kind != "chest":
+			sb.bg_color = Color(0.25, 0.2, 0.05, 0.35)   # призовые выделены
 		nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		nm.custom_minimum_size = Vector2(138, 52)
 		cv.add_child(nm)
@@ -570,6 +592,7 @@ func open_collection() -> void:
 			prev.add_child(badge)
 	_fill_effects()
 	_fill_themes()
+	_fill_boards()
 	coll_text.text = tr("Собрано %d из %d") % [got.size(), BB.SKINS.size()]
 	coll_bar.max_value = BB.SKINS.size()
 	coll_bar.value = 0
@@ -652,13 +675,56 @@ func _fill_themes() -> void:
 			lock.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 			sw.add_child(lock)
 		cv.add_child(sw)
-		cv.add_child(UI.label(th[1] if open else "???", 22, Color(1, 1, 1, 0.9 if open else 0.4), UI.F_BOLD))
+		cv.add_child(UI.label(th[1] if open else ("🔒 " + tr("редкий") if th.size() > 4 else "???"), 22, Color(1, 1, 1, 0.9 if open else 0.4), UI.F_BOLD))
 		theme_grid.add_child(card)
 		if open:
 			_selectable(card, func():
 				Save.bg_theme = id
 				queue_redraw()
 				_fill_themes())
+
+
+func _fill_boards() -> void:
+	for ch in board_grid.get_children():
+		ch.queue_free()
+	var got := Save.boards_got()
+	for bd in BB.BOARDS:
+		var id: String = bd[0]
+		var open := got.has(id)
+		var card := PanelContainer.new()
+		card.custom_minimum_size = Vector2(196, 0)
+		var sb := UI.box(Color(0, 0, 0, 0.22), 26, Vector4(14, 14, 14, 12))
+		if id == Save.board_style:
+			sb.border_color = BB.C_GOLD
+			sb.set_border_width_all(4)
+		card.add_theme_stylebox_override("panel", sb)
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 8)
+		cv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(cv)
+		# Образец: кусочек поля с пустыми клетками
+		var sw := PanelContainer.new()
+		sw.add_theme_stylebox_override("panel", UI.box(bd[2], 14, Vector4(10, 10, 10, 10)))
+		sw.custom_minimum_size = Vector2(160, 70)
+		sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var row := UI.hrow(sw, 8)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		for k in 3:
+			var cell := Panel.new()
+			cell.add_theme_stylebox_override("panel", UI.box(bd[3], 8))
+			cell.custom_minimum_size = Vector2(40, 40)
+			cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(cell)
+		if not open:
+			sw.modulate = Color(0.45, 0.45, 0.45)
+		cv.add_child(sw)
+		cv.add_child(UI.label(bd[1] if open else ("🔒 " + tr("редкий") if bd.size() > 4 else "🔒"), 22, Color(1, 1, 1, 0.9 if open else 0.5), UI.F_BOLD))
+		board_grid.add_child(card)
+		if open:
+			_selectable(card, func():
+				Save.board_style = id
+				_fill_boards())
 
 
 # ---------- Лучшие игроки ----------
@@ -782,6 +848,8 @@ func open_missions() -> void:
 func _update_chest() -> void:
 	var k := Missions.keys
 	keys_l.text = "🔑 %d / %d" % [mini(k, Missions.KEYS_PER_CHEST), Missions.KEYS_PER_CHEST] + ("  (+%d)" % (k - Missions.KEYS_PER_CHEST) if k > Missions.KEYS_PER_CHEST else "")
+	if reward_l.text == "" and Missions.chest_pool().any(func(x): return x.rare):
+		reward_l.text = tr("Редкая награда выпадет не позже чем через %d сундуков") % Missions.rare_in()
 	chest_btn.disabled = not Missions.chest_ready()
 	chest_btn.modulate.a = 1.0 if Missions.chest_ready() else 0.55
 
@@ -806,8 +874,14 @@ func open_chest() -> void:
 			reward_l.text = tr("Новый эффект: %s! ✨\nВыбери его в коллекции") % tr(r.name)
 		"theme":
 			reward_l.text = tr("Новый фон: %s! 🖼\nВыбери его в коллекции") % tr(r.name)
+		"board":
+			reward_l.text = tr("Новый фон поля: %s! 🎮\nВыбери его в коллекции") % tr(r.name)
 		_:
 			reward_l.text = tr("Ты уже собрал всё! 🏆")
+	if r.get("rare", false):
+		reward_l.text = tr("✨ Редкая награда! ✨") + "\n" + reward_l.text
+		for k in 8:
+			fx.burst(c, BB.C_GOLD, 8, 0.3 + k * 0.05, "stars")
 	_update_chest()
 
 
@@ -1039,6 +1113,9 @@ func _build_online() -> void:
 	season_l = UI.label("", 23, Color(1, 1, 1, 0.6), UI.F_REG)
 	season_l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	lobby_main.add_child(season_l)
+	week_l = UI.label("", 23, Color(1, 1, 1, 0.6), UI.F_REG)
+	week_l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	lobby_main.add_child(week_l)
 	var quick := UI.big_button("⚡ Быстрый бой", "соперник по рейтингу", BB.C_YELLOW)
 	quick.pressed.connect(quick_match)
 	lobby_main.add_child(UI.centered(quick))
@@ -1158,6 +1235,10 @@ func open_online() -> void:
 	set_lobby_status("")
 	update_rating_label()
 	show_screen("online")
+	# Лобби и рейтинговые бои — на фоне темы недели (меняется вместе с сезоном)
+	var wt := BB.week_theme()
+	set_bg([wt[2], wt[3]])
+	week_l.text = tr("Тема недели: %s %s") % [wt[1], tr(wt[0])]
 	refresh_profile()
 
 
@@ -1264,8 +1345,30 @@ func _season_from(r: Dictionary) -> void:
 		if Save.get_v("season_rewarded", "") != str(rw.season):
 			Save.set_v("season_rewarded", str(rw.season))
 			var k := clampi(int(rw.get("keys", 0)), 0, 10)
+			var rating := int(rw.get("rating", 1000))
+			var rank := int(rw.get("rank", 0))
+			var lines := [tr("🏆 Сезон завершён!"), tr("Твоя лига: %s") % BB.league_text(rating)]
+			if rank > 0:
+				lines.append(tr("Место в сезоне: %d") % rank)
+			# Призы за место: 1-е — стиль «Чемпион», топ-3 — «Чёрная дыра», топ-10 — целый сундук
+			var prizes := []
+			if rank == 1:
+				prizes.append("champion")
+			if rank >= 1 and rank <= 3:
+				prizes.append("void")
+			if rank >= 1 and rank <= 10:
+				k += Missions.KEYS_PER_CHEST
+			# Приз за лигу: призовой стиль блоков, которого нет в сундуках
+			var lp := BB.prize_for_league(rating, Save.got())
+			if lp != "":
+				prizes.append(lp)
+			for id in prizes:
+				if not Save.got().has(id):
+					Save.add_skin(id)
+					lines.append(tr("Призовой стиль: %s") % tr(BB.SKINS[BB.skin_index(id)][1]))
 			Missions.keys += k
-			toast(tr("🏆 Сезон завершён!\nТвоя лига: %s\nНаграда: 🔑×%d") % [BB.league_text(int(rw.get("rating", 1000))), k])
+			lines.append(tr("Ключи: 🔑×%d") % k)
+			toast("\n".join(lines))
 			Audio.sfx("record")
 			update_menu()
 

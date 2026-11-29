@@ -254,6 +254,23 @@ var bg_theme: String:
 	set(v): set_v("theme", v)
 
 
+# ---------- Фон поля ----------
+var board_style: String:
+	get: return get_v("board", "navy")
+	set(v): set_v("board", v)
+
+
+func boards_got() -> Array:
+	return get_v("boards", ["navy"])
+
+
+func add_board(id: String) -> void:
+	var e := boards_got()
+	if not e.has(id):
+		e.append(id)
+		set_v("boards", e)
+
+
 func themes_got() -> Array:
 	return get_v("themes", ["night"])
 

@@ -402,7 +402,8 @@ static func _skin(ci: CanvasItem, R: Rect2, s: float, rad: float, col: Color, sk
 				circ(ci, P.call(d[0], d[1]), s * 0.048, Color("2e7d32"))
 			ci.draw_rect(R.grow(-s * 1.5 / 48.0), fc(Color("d9822b")), false, s * 3.0 / 48.0)
 		_:
-			bevel(ci, R, col, rad, s)
+			if not SkinsX.draw(ci, R, s, rad, col, BB.SKINS[skin][0], t, i):
+				bevel(ci, R, col, rad, s)
 	_tf(Vector2.ZERO)
 
 

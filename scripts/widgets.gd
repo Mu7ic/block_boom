@@ -247,7 +247,7 @@ class TutDemo extends Control:
 				var c := 32.0 * k
 				var g := 4.0 * k
 				var w := 4 * c + 3 * g
-				var skin := (int(t / 1.1) % (BB.SKINS.size() - 1)) + 1
+				var skin := (int(t / 1.1) % (BB.BASE_SKINS - 1)) + 1
 				for i in 4:
 					Skins.block(self, Vector2((size.x - w) * 0.5 + i * (c + g), size.y - 14 * k - c), c, pal[i], skin, Widgets.now(), i)
 			3:

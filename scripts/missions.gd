@@ -98,28 +98,55 @@ func _update(id: String, change: Callable) -> void:
 		Save.set_v("missions", cur)
 
 
-## Сундук: случайная закрытая награда (стиль блоков, эффект очистки или фон).
-## Возвращает {kind: "skin"/"effect"/"", id, name}
-func open_chest() -> Dictionary:
-	if not chest_ready():
-		return {}
+## Сундук: случайная закрытая награда — стиль блоков, эффект очистки, фон или фон поля.
+## Часть наград редкие; редкая выпадает с шансом RARE_CHANCE и гарантированно не позже,
+## чем на RARE_PITY-й сундук подряд без редкой. Призовых стилей (за лигу и место) в сундуке нет.
+## Возвращает {kind, id, name, rare}; kind == "" — всё уже собрано.
+const RARE_CHANCE := 0.15
+const RARE_PITY := 12
+
+
+func chest_pool() -> Array:
 	var pool := []
 	var got := Save.got()
-	for s in BB.SKINS:
-		if not got.has(s[0]):
-			pool.append({"kind": "skin", "id": s[0], "name": s[1]})
+	for i in BB.SKINS.size():
+		var kind := BB.skin_kind(i)
+		if (kind == "" or kind == "chest") and not got.has(BB.SKINS[i][0]):
+			pool.append({"kind": "skin", "id": BB.SKINS[i][0], "name": BB.SKINS[i][1], "rare": kind == "chest"})
 	var eff := Save.effects_got()
 	for e in BB.EFFECTS:
 		if not eff.has(e[0]):
-			pool.append({"kind": "effect", "id": e[0], "name": e[1]})
+			pool.append({"kind": "effect", "id": e[0], "name": e[1], "rare": false})
 	var th := Save.themes_got()
 	for e in BB.THEMES:
 		if not th.has(e[0]):
-			pool.append({"kind": "theme", "id": e[0], "name": e[1]})
+			pool.append({"kind": "theme", "id": e[0], "name": e[1], "rare": e.size() > 4})
+	var bd := Save.boards_got()
+	for e in BB.BOARDS:
+		if not bd.has(e[0]):
+			pool.append({"kind": "board", "id": e[0], "name": e[1], "rare": e.size() > 4})
+	return pool
+
+
+## Сколько сундуков осталось до гарантированной редкой награды
+func rare_in() -> int:
+	return maxi(1, RARE_PITY - int(Save.get_v("chest_dry", 0)))
+
+
+func open_chest() -> Dictionary:
+	if not chest_ready():
+		return {}
 	keys -= KEYS_PER_CHEST
+	var pool := chest_pool()
 	if pool.is_empty():
-		return {"kind": "", "id": "", "name": ""}
-	var r: Dictionary = pool[randi() % pool.size()]
+		return {"kind": "", "id": "", "name": "", "rare": false}
+	var rares := pool.filter(func(x): return x.rare)
+	var commons := pool.filter(func(x): return not x.rare)
+	var dry := int(Save.get_v("chest_dry", 0))
+	var want_rare := dry + 1 >= RARE_PITY or randf() < RARE_CHANCE
+	var from: Array = rares if (want_rare and not rares.is_empty()) or commons.is_empty() else commons
+	var r: Dictionary = from[randi() % from.size()]
+	Save.set_v("chest_dry", 0 if r.rare else dry + 1)
 	match r.kind:
 		"skin":
 			Save.add_skin(r.id)
@@ -127,6 +154,8 @@ func open_chest() -> Dictionary:
 			Save.add_effect(r.id)
 		"theme":
 			Save.add_theme(r.id)
+		"board":
+			Save.add_board(r.id)
 	return r
 
 

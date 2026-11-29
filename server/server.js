@@ -162,6 +162,7 @@ function profile(id, name, ip) {
     p = db.players[id] = { name: 'Игрок', rating: START_RATING, games: 0, wins: 0 };
     saveDb();
   }
+  if (!p.id) p.id = id;   // нужен, чтобы найти игрока в итогах сезона
   if (name && p.name !== name) { p.name = name; saveDb(); }
   rollSeason(p);
   return p;
@@ -182,11 +183,25 @@ function seasonStart(ms = Date.now()) {
 }
 const seasonEnd = (ms = Date.now()) => seasonStart(ms) + 7 * 86400000;
 const seasonId = (ms = Date.now()) => new Date(seasonStart(ms)).toISOString().slice(0, 10);
+// Итоги прошлого сезона: десять лучших по рейтингу среди сыгравших хотя бы один рейтинговый бой.
+// Снимаются один раз — при первом обращении в новом сезоне, пока рейтинг ещё никому не сброшен.
+function snapshotSeason(cur) {
+  if (db.snap && db.snap.season === cur) return;
+  const prev = seasonId(seasonStart() - 86400000);
+  const top = Object.entries(db.players)
+    .filter(([, q]) => q.season === prev && q.seasonGames > 0)
+    .sort((x, y) => y[1].rating - x[1].rating || y[1].wins - x[1].wins)
+    .slice(0, 10);
+  db.snap = { season: cur, of: prev, top: Object.fromEntries(top.map(([id], i) => [id, i + 1])) };
+}
 function rollSeason(p) {
   const cur = seasonId();
   if (p.season === cur) return;
+  snapshotSeason(cur);
   if (p.season && p.seasonGames > 0) {
-    p.reward = { season: p.season, rating: p.rating, keys: SEASON_KEYS.find(([r]) => p.rating >= r)[1] };
+    // rank — место в десятке лучших прошлого сезона (0 — не в десятке); призы за него выдаёт игра
+    const rank = (db.snap.of === p.season && p.id && db.snap.top[p.id]) || 0;
+    p.reward = { season: p.season, rating: p.rating, keys: SEASON_KEYS.find(([r]) => p.rating >= r)[1], rank };
   }
   if (p.season) p.rating = START_RATING;
   p.season = cur;
