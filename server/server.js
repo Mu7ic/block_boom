@@ -484,10 +484,26 @@ function prng(seed) {   // mulberry32: одинаковая последоват
   let a = seed >>> 0;
   return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
+// Имена ботов таблицы: первые берутся из списка как есть, дальше к имени добавляется хвост.
+// Считаются один раз и не повторяются.
+const botNames = [];
+function botName(i) {
+  for (let k = botNames.length; k <= i; k++) {
+    const r = prng(5000 + k * 104729);
+    const base = BOT_NAMES[k % BOT_NAMES.length];
+    let name = base;
+    for (let tries = 0; k >= BOT_NAMES.length || botNames.includes(name); tries++) {
+      name = base + BOT_SUFFIX[1 + (Math.floor(r() * (BOT_SUFFIX.length - 1)) + tries) % (BOT_SUFFIX.length - 1)];
+      if (!botNames.includes(name)) break;
+      if (tries > BOT_SUFFIX.length) { name = base + k; break; }
+    }
+    botNames.push(name);
+  }
+  return botNames[i];
+}
 function ladderBot(i, now) {
   const who = prng(1000 + i * 7919);                       // имя и профиль бота не меняются никогда
-  const base = BOT_NAMES[i % BOT_NAMES.length];
-  const name = i < BOT_NAMES.length ? base : base + BOT_SUFFIX[1 + (Math.floor(i / BOT_NAMES.length) + Math.floor(who() * 3)) % (BOT_SUFFIX.length - 1)];
+  const name = botName(i);
   const level = 2 + Math.floor(who() * who() * 30);
   const av = { a: Math.floor(who() * (level >= 30 ? 13 : level >= 20 ? 11 : level >= 10 ? 9 : level >= 5 ? 8 : 6)),
     f: who() < 0.7 ? (level >= 30 ? 'rainbow' : level >= 20 ? 'gold' : level >= 10 ? 'silver' : level >= 5 ? 'bronze' : 'none') : 'none', l: level };

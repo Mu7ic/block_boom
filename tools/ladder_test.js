@@ -24,7 +24,7 @@ setTimeout(async () => {
   check(t1.top[0].name === 'P30' && t1.top[0].you === true && t1.rank === 1, `лидер — настоящий игрок, его место ${t1.rank}`);
   check(!t1.top.some(e => e.name === 'Old'), 'игрок, не игравший в этом сезоне, в таблицу не попал');
   const names = new Set(t1.top.map(e => e.name));
-  check(names.size >= 98 && t1.top.every(e => e.name) && t1.top.filter(e => e.av && e.av.l >= 1).length === 70, `у всех есть имя, у 70 ботов — аватар и уровень (разных имён ${names.size})`);
+  check(names.size === 100 && t1.top.every(e => e.name) && t1.top.filter(e => e.av && e.av.l >= 1).length === 70, `у всех есть имя, у 70 ботов — аватар и уровень (разных имён ${names.size})`);
   const t2 = await ask({ t: 'top', id: id(5) }, 'topList');
   check(t2.at === t1.at, 'второй запрос сразу — тот же готовый список, без пересчёта');
   const mine = t2.top.findIndex(e => e.you) + 1;
