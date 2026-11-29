@@ -183,6 +183,7 @@ static func draw(ci: CanvasItem, R: Rect2, s: float, rad: float, col: Color, id:
 			Skins.circ(ci, (path[seg] as Vector2).lerp(path[seg + 1], u - seg), s * 0.07, Color.WHITE)
 		"aurora":
 			Skins.rrect(ci, R, Color("070b24"), rad)
+			Skins.animated = true
 			var sh := t * 0.12 + i * 0.045
 			Skins.vgrad(ci, In, [[0.0, Color("070b24")], [0.3, _hsv(0.42 + 0.12 * sin(sh * TAU), 0.8, 0.9)],
 				[0.6, _hsv(0.72 + 0.1 * sin(sh * TAU + 1.3), 0.7, 0.8)], [1.0, Color("0d1138").lerp(col, 0.35)]])
@@ -228,6 +229,7 @@ static func draw(ci: CanvasItem, R: Rect2, s: float, rad: float, col: Color, id:
 			var gl := Skins.wave(Skins.ph(t, 2.8, wd))
 			ci.draw_colored_polygon(_star(P.call(0.3, 0.3), s * 0.12 * gl, s * 0.03 * gl, 4), Skins.fc(Color.WHITE))
 		"rainbow":
+			Skins.animated = true
 			var hu := t * 0.18 + i * 0.035
 			Skins.rrect(ci, R, _hsv(hu + 0.3, 0.7, 0.6), rad)
 			Skins.vgrad(ci, In, [[0.0, _hsv(hu, 0.75, 1.0)], [0.5, _hsv(hu + 0.14, 0.75, 1.0)], [1.0, _hsv(hu + 0.28, 0.75, 0.95)]])

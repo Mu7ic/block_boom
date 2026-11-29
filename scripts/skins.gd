@@ -72,7 +72,13 @@ static func _tf(off: Vector2, rot := 0.0, sc := Vector2.ONE) -> void:
 	_ci.draw_set_transform(_c + off * _k, rot, sc * _k)
 
 
+## Ставится в true, когда стиль при рисовании обращается ко времени — значит, он анимирован.
+## По нему превью в коллекции узнаёт, что неподвижный стиль перерисовывать незачем.
+static var animated := false
+
+
 static func ph(t: float, period: float, delay := 0.0) -> float:
+	animated = true
 	return fposmod(t + delay, period) / period
 
 

@@ -110,10 +110,18 @@ class SplashGrid extends Control:
 
 
 ## Превью стиля 2×2 для коллекции
+## Превью стиля в коллекции. Раньше все превью перерисовывались каждый кадр — 45 штук по 4 блока,
+## включая закрытые и ушедшие за край экрана; на телефоне страница из-за этого дёргалась.
+## Теперь закрытое превью рисуется один раз, открытое оживает только пока оно на экране,
+## и не чаще ANIM_FPS раз в секунду.
 class SkinPreview extends Control:
+	const ANIM_FPS := 15.0
+	static var redraws := 0      ## сколько превью перерисовано (для замера в tools/smoke.gd)
+	static var draw_usec := 0    ## сколько времени ушло на их рисование, мкс
 	var skin := 0
 	var locked := false
 	var cell := 44.0
+	var _next := 0.0
 
 	func _init(s: int, l: bool, c := 44.0) -> void:
 		skin = s
@@ -121,14 +129,28 @@ class SkinPreview extends Control:
 		cell = c
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		custom_minimum_size = Vector2.ONE * (cell * 2 + 5)
+		# «Классика» и закрытые стили не анимированы — им хватает одного кадра
+		set_process(not l and s != 0)
+		_next = randf() / ANIM_FPS   # превью обновляются вразнобой, а не все в одном кадре
 
 	func _process(_dt: float) -> void:
+		var t := Widgets.now()
+		if t < _next:
+			return
+		_next = t + 1.0 / ANIM_FPS
+		if not is_visible_in_tree():
+			return
+		var r := get_global_rect()
+		if r.end.y < 0.0 or r.position.y > get_viewport_rect().size.y:
+			return   # прокручено за край экрана
 		queue_redraw()
 
 	func _draw() -> void:
 		var pal := [Color("ff5d5d"), Color("36c3ff"), Color("4fd67a"), Color("ffd84d")]
 		var t := Widgets.now()
+		var u0 := Time.get_ticks_usec()
 		Skins.reset_filters()
+		Skins.animated = false
 		if locked:
 			Skins.GRAY = 1.0
 			Skins.BRIGHT = 0.45
@@ -136,6 +158,10 @@ class SkinPreview extends Control:
 			var p := Vector2(k % 2, k / 2) * (cell + 5)
 			Skins.block(self, p, cell, pal[k], 0 if locked else skin, t, k)
 		Skins.reset_filters()
+		redraws += 1
+		draw_usec += Time.get_ticks_usec() - u0
+		if not Skins.animated:
+			set_process(false)   # стиль неподвижный — больше не перерисовываем
 
 
 ## Круглый переключатель (звук, музыка, вибрация): выключенный — бледный и перечёркнутый

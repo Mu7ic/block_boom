@@ -527,6 +527,27 @@ func _run() -> void:
 	await wait(0.5)
 	await shot("41_menu_avatar")
 
+	# Страница стилей: время кадра и время выбора стиля (все стили открыты — самый тяжёлый случай)
+	var all_ids := []
+	for sk in BB.SKINS:
+		all_ids.append(sk[0])
+	Save.set_v("skins", all_ids)
+	main.open_collection()
+	await wait(0.6)
+	var draws0: int = Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+	var t_c := Time.get_ticks_usec()
+	for k in 90:
+		await get_tree().process_frame
+	var frame_ms := (Time.get_ticks_usec() - t_c) / 90000.0
+	var t_s := Time.get_ticks_usec()
+	Save.skin = 5
+	main.select_skin(5) if main.has_method("select_skin") else main.open_collection()
+	var pick_ms := (Time.get_ticks_usec() - t_s) / 1000.0
+	print("PERF collection: frame %.2f ms, pick %.1f ms, items redrawn per frame %d, draw calls %d" % [frame_ms, pick_ms, Widgets.SkinPreview.redraws if "redraws" in Widgets.SkinPreview else -1, draws0])
+	await shot("42_collection_all")
+	Save.skin = 0
+	main.show_screen("menu")
+
 	# Лучшие игроки (без сервера — сообщение о связи)
 	main.open_top()
 	await wait(13.0)   # подключение до 6 с + ответ до 5 с

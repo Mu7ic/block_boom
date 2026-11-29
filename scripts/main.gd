@@ -176,6 +176,21 @@ func set_bg(cols: Array) -> void:
 		queue_redraw()
 
 
+var _fps_t := 0.0
+
+
+func _process(dt: float) -> void:
+	# Отладочная сборка печатает FPS страницы стилей — так его видно в журнале телефона
+	if current != "collection" or not OS.is_debug_build():
+		return
+	_fps_t += dt
+	if _fps_t >= 1.0:
+		_fps_t = 0.0
+		print("PERF collection fps=%d previews=%d draw=%dms" % [Engine.get_frames_per_second(), Widgets.SkinPreview.redraws, Widgets.SkinPreview.draw_usec / 1000])
+		Widgets.SkinPreview.redraws = 0
+		Widgets.SkinPreview.draw_usec = 0
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED:
 		queue_redraw()
@@ -285,6 +300,7 @@ func _build_splash() -> void:
 		Audio.buzz(40)
 		show_screen("menu")
 		track("open")
+		get_tree().create_timer(1.5).timeout.connect(sync_collection)   # страница стилей готовится заранее
 		# При запуске тихо отправляем результат вызова дня, сыгранного без сети
 		if not Save.daily_pending.is_empty():
 			get_tree().create_timer(2.0).timeout.connect(flush_daily)
@@ -578,17 +594,79 @@ func _build_collection() -> void:
 	_back_button(s, func(): show_screen("menu"))
 
 
-func open_collection() -> void:
-	for ch in coll_grid.get_children():
-		ch.queue_free()
+## Карточки стилей пересобираются, только если изменился набор открытых стилей: создание 45 карточек
+## на телефоне занимает заметное время. Выбор стиля меняет одни рамки (select_skin).
+var _coll_sig := ""
+var _coll_cards: Array = []     ## [{i, sb}] — рамки карточек стилей
+
+
+func select_skin(i: int) -> void:
+	Save.skin = i
+	for c in _coll_cards:
+		var on: bool = c.i == i
+		c.sb.border_color = BB.C_GOLD if on else Color(0, 0, 0, 0)
+		c.sb.set_border_width_all(4 if on else 0)
+
+
+## Собрать страницу стилей, если что-то изменилось. Зовётся и заранее, вскоре после запуска,
+## чтобы первое открытие страницы не давало рывка.
+func sync_collection() -> void:
 	var got := Save.got()
 	var seen := Save.seen()
+	var sig := "|".join([",".join(got), ",".join(seen), ",".join(Save.effects_got()), ",".join(Save.themes_got()),
+		",".join(Save.boards_got()), I18N.current()])
+	if sig == _coll_sig:
+		return
+	_coll_sig = sig
+	_build_skin_cards(got, seen)
+	_fill_effects()
+	_fill_themes()
+	_fill_boards()
+
+
+func open_collection() -> void:
+	var got := Save.got()
+	sync_collection()
+	select_skin(Save.skin)
+	coll_text.text = tr("Собрано %d из %d") % [got.size(), BB.SKINS.size()]
+	coll_bar.max_value = BB.SKINS.size()
+	coll_bar.value = 0
+	coll_bar.create_tween().tween_property(coll_bar, "value", float(got.size()), 0.6)
+	Save.mark_seen()
+	show_screen("collection")
+
+
+## Карточка-кнопка: нажатие выбирает стиль или эффект
+func _selectable(card: Control, cb: Callable) -> void:
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	card.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			Audio.sfx("click")
+			cb.call())
+
+
+var _coll_tok := 0
+
+
+## Карточки создаются порциями по 8 за кадр — 45 карточек разом давали заметную паузу
+func _build_skin_cards(got: Array, seen: Array) -> void:
+	_coll_tok += 1
+	var tok := _coll_tok
+	for ch in coll_grid.get_children():
+		ch.queue_free()
+	_coll_cards.clear()
 	for i in BB.SKINS.size():
+		if i > 0 and i % 8 == 0:
+			await get_tree().process_frame
+			if tok != _coll_tok:
+				return   # страницу начали собирать заново
 		var id: String = BB.SKINS[i][0]
 		var open := got.has(id)
 		var card := PanelContainer.new()
 		card.custom_minimum_size = Vector2(150, 0)
 		var sb := UI.box(Color(0, 0, 0, 0.22), 26, Vector4(6, 20, 6, 14))
+		_coll_cards.append({"i": i, "sb": sb})
 		if i == Save.skin:
 			sb.border_color = BB.C_GOLD
 			sb.set_border_width_all(4)
@@ -611,33 +689,12 @@ func open_collection() -> void:
 		cv.add_child(nm)
 		coll_grid.add_child(card)
 		if open:
-			_selectable(card, func():
-				Save.skin = i
-				open_collection())
+			_selectable(card, func(): select_skin(i))
 		if open and not seen.has(id):
 			var badge := UI.label("NEW", 18, Color.WHITE, UI.F_BLACK)
 			badge.add_theme_stylebox_override("normal", UI.box(BB.C_HOT, 14, Vector4(10, 2, 10, 2)))
 			badge.position = Vector2(56, -34)
 			prev.add_child(badge)
-	_fill_effects()
-	_fill_themes()
-	_fill_boards()
-	coll_text.text = tr("Собрано %d из %d") % [got.size(), BB.SKINS.size()]
-	coll_bar.max_value = BB.SKINS.size()
-	coll_bar.value = 0
-	coll_bar.create_tween().tween_property(coll_bar, "value", float(got.size()), 0.6)
-	Save.mark_seen()
-	show_screen("collection")
-
-
-## Карточка-кнопка: нажатие выбирает стиль или эффект
-func _selectable(card: Control, cb: Callable) -> void:
-	card.mouse_filter = Control.MOUSE_FILTER_STOP
-	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	card.gui_input.connect(func(ev: InputEvent):
-		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-			Audio.sfx("click")
-			cb.call())
 
 
 func _fill_effects() -> void:
