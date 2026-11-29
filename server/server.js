@@ -169,6 +169,7 @@ function profile(id, name, ip) {
 }
 const publicProfile = p => ({
   t: 'profile', rating: p.rating, games: p.games, wins: p.wins, latest: LATEST.code,
+  ...placeOf(p),
   season: { id: seasonId(), left: Math.max(0, Math.round((seasonEnd() - Date.now()) / 1000)) },
   reward: p.reward || null,
 });
@@ -467,6 +468,61 @@ function applyRating(a, b, result, outA, outB, sa = 0, sb = 0) {
   Object.assign(outB, { rating: pb.rating, delta: dbb });
 }
 
+// ---------- Таблица рейтинга: сто лучших ----------
+// Таблица пересчитывается не чаще раза в LADDER_TTL (5 минут): сколько бы игроков её ни открывало,
+// сервер сортирует всех один раз, а остальным отдаёт готовый список.
+// В таблицу попадают сыгравшие рейтинговый бой в этом сезоне. Пока их меньше LADDER_BOTS, свободные
+// места занимают боты: у каждого постоянное имя и аватар, рейтинг растёт в течение недели и
+// сбрасывается вместе с сезоном. С каждым новым игроком ботов становится на одного меньше.
+const LADDER_TTL = Number(process.env.LADDER_TTL_MS) || 5 * 60 * 1000;
+const LADDER_SIZE = 100;
+const LADDER_BOTS = process.env.LADDER_BOTS !== undefined ? Number(process.env.LADDER_BOTS) : 100;
+const BOT_SUFFIX = ['', '7', '_x', '99', 'Pro', '2010', '_tj', '01', 'X', '_ok', '23', 'YT'];
+let ladder = null;
+
+function prng(seed) {   // mulberry32: одинаковая последовательность для одного зерна
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function ladderBot(i, now) {
+  const who = prng(1000 + i * 7919);                       // имя и профиль бота не меняются никогда
+  const base = BOT_NAMES[i % BOT_NAMES.length];
+  const name = i < BOT_NAMES.length ? base : base + BOT_SUFFIX[1 + (Math.floor(i / BOT_NAMES.length) + Math.floor(who() * 3)) % (BOT_SUFFIX.length - 1)];
+  const level = 2 + Math.floor(who() * who() * 30);
+  const av = { a: Math.floor(who() * (level >= 30 ? 13 : level >= 20 ? 11 : level >= 10 ? 9 : level >= 5 ? 8 : 6)),
+    f: who() < 0.7 ? (level >= 30 ? 'rainbow' : level >= 20 ? 'gold' : level >= 10 ? 'silver' : level >= 5 ? 'bronze' : 'none') : 'none', l: level };
+  // Рейтинг: у каждого бота свой потолок на неделю (у большинства невысокий), он подходит к нему к концу сезона
+  const week = prng(Math.floor(seasonStart(now) / 86400000) * 131 + i * 31);
+  const peak = 10 + Math.floor(Math.pow(week(), 1.7) * 330);
+  const prog = Math.min(1, Math.max(0, (now - seasonStart(now)) / (7 * 86400000)));
+  const wobble = Math.sin(now / 3600000 / (3 + (i % 5)) + i) * 6;
+  const rating = START_RATING + 2 * Math.max(0, Math.round((peak * Math.pow(prog, 0.8) + wobble) / 2));
+  return { bot: true, name, av, rating, games: Math.round((rating - START_RATING) / 3) + 2 + (i % 7) };
+}
+function buildLadder() {
+  const now = Date.now(), cur = seasonId();
+  const real = Object.entries(db.players)
+    .filter(([, p]) => p.season === cur && p.seasonGames > 0)
+    .map(([id, p]) => ({ id, name: p.name, rating: p.rating, games: p.seasonGames, av: p.av || undefined }));
+  const bots = [];
+  for (let i = 0; i < Math.max(0, LADDER_BOTS - real.length); i++) bots.push(ladderBot(i, now));
+  const all = real.concat(bots).sort((x, y) => y.rating - x.rating || y.games - x.games);
+  ladder = { at: now, top: all.slice(0, LADDER_SIZE), ratings: all.map(x => x.rating), bots, total: all.length };
+  return ladder;
+}
+const getLadder = () => (ladder && Date.now() - ladder.at < LADDER_TTL ? ladder : buildLadder());
+// Место игрока: точное, если он в сотне; иначе примерное — по числу игроков с рейтингом выше (по данным таблицы)
+function placeOf(p) {
+  const cur = seasonId();
+  const L = getLadder();
+  if (!p || p.season !== cur || !(p.seasonGames > 0)) return { rank: 0, total: L.total };
+  const i = L.top.findIndex(e => e.id && e.id === p.id);
+  if (i >= 0) return { rank: i + 1, total: L.total };
+  let lo = 0, hi = L.ratings.length;                       // рейтинги отсортированы по убыванию
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (L.ratings[mid] > p.rating) lo = mid + 1; else hi = mid; }
+  return { rank: Math.max(LADDER_SIZE + 1, lo + 1), total: Math.max(L.total, lo + 1) };
+}
+
 // ---------- Бот-соперник в быстром бою ----------
 // Если за BOT_AFTER_MS живой соперник не нашёлся, игрок получает бой с ботом, который выглядит как игрок:
 // имя из списка, свой стиль блоков, смайлики, реванш. Новичку после серии поражений бот достаётся
@@ -488,12 +544,21 @@ function botAv(av) {
   return { a: Math.floor(Math.random() * maxA), f: Math.random() < 0.7 ? f : 'none', l };
 }
 
+// Кого дать в соперники: бота из таблицы рейтинга с близким рейтингом (его имя игрок потом увидит
+// в списке лучших), а если ботов в таблице уже нет — случайное имя
+function pickBot(p, ws) {
+  const near = getLadder().bots.slice().sort((x, y) => Math.abs(x.rating - p.rating) - Math.abs(y.rating - p.rating)).slice(0, 8);
+  if (!near.length) return { name: BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)], rating: Math.max(0, p.rating + Math.round(rnd(-40, 40))), av: botAv(ws.av) };
+  const b = near[Math.floor(Math.random() * near.length)];
+  return { name: b.name, rating: b.rating, av: b.av };
+}
+
 function startBotMatch(ws, pity) {
   const p = db.players[ws.pid];
   if (!p) return;
   const room = {
     code: newCode(), players: [ws], state: 'waiting', ranked: true,
-    bot: { name: BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)], rating: Math.max(0, p.rating + Math.round(rnd(-40, 40))), pity, skin: Math.floor(Math.random() * 20), av: botAv(ws.av) },
+    bot: { ...pickBot(p, ws), pity, skin: Math.floor(Math.random() * 20) },
   };
   rooms.set(room.code, room);
   ws.room = room;
@@ -682,13 +747,11 @@ wss.on('connection', (ws, req) => {
         break;
       }
       case 'top': {
-        // Лучшие по рейтингу (только сыгравшие рейтинговые бои) и своё место
-        const all = Object.entries(db.players).filter(([, p]) => p.games > 0)
-          .sort((x, y) => y[1].rating - x[1].rating);
-        const i = all.findIndex(([id]) => id === m.id);
+        // Сто лучших этого сезона (готовый список, обновляется раз в 5 минут) и своё место
+        const L = getLadder();
         send(ws, {
-          t: 'topList', total: all.length, rank: i >= 0 ? i + 1 : 0,
-          top: all.slice(0, 20).map(([id, p]) => ({ name: p.name, rating: p.rating, games: p.games, you: id === m.id, av: p.av || undefined })),
+          t: 'topList', ...placeOf(db.players[m.id]), at: L.at, next: Math.max(0, Math.round((L.at + LADDER_TTL - Date.now()) / 1000)),
+          top: L.top.map(e => ({ name: e.name, rating: e.rating, games: e.games, you: !!e.id && e.id === m.id, av: e.av })),
         });
         break;
       }

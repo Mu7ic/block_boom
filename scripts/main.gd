@@ -32,6 +32,11 @@ var login_grid: GridContainer
 var login_btn: Button
 var season_l: Label
 var week_l: Label
+var place_l: Label
+var top_scroll: ScrollContainer
+var top_note: Label
+var my_rank := 0                ## место в рейтинге сезона (0 — ещё не играл) и сколько всего участников
+var my_total := 0
 var menu_av: Widgets.AvatarView
 var prof_av: Widgets.AvatarView
 var prof_title: Label
@@ -816,50 +821,96 @@ func _fill_boards() -> void:
 # ---------- Лучшие игроки ----------
 func _build_top() -> void:
 	var s := _screen("top")
-	var v := UI.center_box(s, 18)
+	var sc := ScrollContainer.new()
+	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	s.add_child(sc)
+	top_scroll = sc
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 16)
+	sc.add_child(v)
+	var sp := Control.new()
+	sp.custom_minimum_size = Vector2(0, 100)
+	v.add_child(sp)
 	v.add_child(UI.label("Лучшие игроки 🏆", 50, Color.WHITE, UI.F_BLACK))
 	top_me = UI.label("", 28, BB.C_GOLD, UI.F_BLACK)
 	top_me.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	top_me.custom_minimum_size = Vector2(600, 0)
 	v.add_child(UI.centered(top_me))
+	top_note = UI.label("", 22, Color(1, 1, 1, 0.5), UI.F_REG)
+	v.add_child(top_note)
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UI.box(Color(0, 0, 0, 0.22), 30, Vector4(28, 20, 28, 20)))
-	panel.custom_minimum_size = Vector2(620, 0)
+	panel.add_theme_stylebox_override("panel", UI.box(Color(0, 0, 0, 0.22), 30, Vector4(24, 18, 24, 18)))
+	panel.custom_minimum_size = Vector2(640, 0)
 	v.add_child(UI.centered(panel))
 	top_list = VBoxContainer.new()
 	top_list.add_theme_constant_override("separation", 6)
 	panel.add_child(top_list)
+	var bottom := Control.new()
+	bottom.custom_minimum_size = Vector2(0, 80)
+	v.add_child(bottom)
 	_back_button(s, open_online)
 
 
+## Таблица на сервере обновляется раз в 5 минут — чаще её и не запрашиваем
+const TOP_TTL := 300.0
+var _top_data := {}
+var _top_at := -10000.0
+var _top_tok := 0
+
+
 func open_top() -> void:
+	show_screen("top")
+	top_scroll.scroll_vertical = 0
+	if not _top_data.is_empty() and now() - _top_at < TOP_TTL:
+		_show_top(_top_data)
+		return
 	for ch in top_list.get_children():
 		ch.queue_free()
 	top_me.text = tr("Загружаем…")
-	show_screen("top")
+	top_note.text = ""
 	var r: Dictionary = await Net.request(Save.server, {"t": "top", "id": Save.player_id}, "topList", 5.0)
-	if current != "top":
-		return
 	if r.is_empty():
-		top_me.text = tr("Нет связи с сервером")
+		if current == "top":
+			top_me.text = tr("Нет связи с сервером")
 		return
+	_top_data = r
+	_top_at = now()
+	_place_from(r)
+	if current == "top":
+		_show_top(r)
+
+
+func _show_top(r: Dictionary) -> void:
+	_top_tok += 1
+	var tok := _top_tok
+	for ch in top_list.get_children():
+		ch.queue_free()
 	var top: Array = r.get("top", []) if r.get("top") is Array else []
 	if top.is_empty():
 		top_me.text = tr("Пока никто не играл рейтинговые бои")
 		return
 	var rank := int(r.get("rank", 0))
-	top_me.text = tr("Твоё место: %d из %d") % [rank, int(r.get("total", 0))] if rank > 0 else tr("Сыграй быстрый бой, чтобы попасть в таблицу")
-	for k in mini(top.size(), 15):
+	top_me.text = place_text(rank, int(r.get("total", 0)))
+	top_note.text = tr("Сто лучших сезона · таблица обновляется раз в 5 минут")
+	for k in mini(top.size(), 100):
+		# Строки создаются порциями, чтобы длинный список не давал рывка
+		if k > 0 and k % 20 == 0:
+			await get_tree().process_frame
+			if tok != _top_tok:
+				return
 		var e = top[k]
 		if not (e is Dictionary):
 			continue
 		var you: bool = e.get("you", false)
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 14)
+		row.add_theme_constant_override("separation", 12)
 		top_list.add_child(row)
 		var col := BB.C_GOLD if you else Color.WHITE
-		var n := UI.label("%d." % (k + 1), 26, Color(1, 1, 1, 0.55), UI.F_BOLD, HORIZONTAL_ALIGNMENT_RIGHT)
-		n.custom_minimum_size = Vector2(52, 0)
+		var n := UI.label("%d." % (k + 1), 26, BB.C_GOLD if k < 3 else Color(1, 1, 1, 0.55), UI.F_BOLD, HORIZONTAL_ALIGNMENT_RIGHT)
+		n.custom_minimum_size = Vector2(62, 0)
+		n.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		row.add_child(n)
 		var rt := int(e.get("rating", 0))
 		var av: Dictionary = e.get("av", {}) if e.get("av") is Dictionary else {}
@@ -867,12 +918,43 @@ func open_top() -> void:
 		avv.set_avatar(int(av.get("a", 0)), str(av.get("f", "none")))
 		row.add_child(avv)
 		var lv_txt := (" · " + tr("Ур. %d") % int(av.l)) if av.has("l") else ""
-		var nm := UI.label("%s %s%s" % [BB.league(rt)[2], str(e.get("name", "?")), lv_txt], 28, col, UI.F_BOLD, HORIZONTAL_ALIGNMENT_LEFT)
+		var nm := UI.label("%s %s%s" % [BB.league(rt)[2], str(e.get("name", "?")), lv_txt], 26, col, UI.F_BOLD, HORIZONTAL_ALIGNMENT_LEFT)
 		nm.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		nm.clip_text = true
 		row.add_child(nm)
-		row.add_child(UI.label(str(rt), 28, col, UI.F_BLACK, HORIZONTAL_ALIGNMENT_RIGHT))
+		var rl := UI.label(str(rt), 28, col, UI.F_BLACK, HORIZONTAL_ALIGNMENT_RIGHT)
+		rl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		row.add_child(rl)
+
+
+## Место игрока одной строкой: точное в сотне, примерное («~12 400») дальше
+func place_text(rank: int, total: int) -> String:
+	if rank <= 0:
+		return tr("Сыграй быстрый бой, чтобы попасть в таблицу")
+	if rank <= 100:
+		return tr("Твоё место: %s из %s") % [_num(rank), _num(total)]
+	return tr("Твоё место: ~%s из %s") % [_num(rank), _num(total)]
+
+
+## 12400 → «12 400»
+static func _num(n: int) -> String:
+	var t := str(n)
+	var out := ""
+	for i in t.length():
+		if i > 0 and (t.length() - i) % 3 == 0:
+			out += " "
+		out += t[i]
+	return out
+
+
+## Место из ответа сервера — показываем на странице онлайн-боя
+func _place_from(r: Dictionary) -> void:
+	if r.has("rank"):
+		my_rank = int(r.get("rank", 0))
+		my_total = int(r.get("total", 0))
+		if current == "online":
+			update_rating_label()
 
 
 # ---------- Задания дня ----------
@@ -1335,6 +1417,9 @@ func _build_online() -> void:
 	v.add_child(lobby_main)
 	rating_l = UI.label("", 30, Color.WHITE, UI.F_BLACK)
 	lobby_main.add_child(rating_l)
+	place_l = UI.label("", 26, BB.C_GOLD, UI.F_BOLD)
+	place_l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	lobby_main.add_child(place_l)
 	season_l = UI.label("", 23, Color(1, 1, 1, 0.6), UI.F_REG)
 	season_l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	lobby_main.add_child(season_l)
@@ -1484,6 +1569,7 @@ func update_rating_label() -> void:
 	var l := BB.league(Save.rating)
 	rating_l.text = BB.league_text(Save.rating) + ("" if g == 0 else tr("  ·  боёв: %d") % g)
 	rating_l.add_theme_color_override("font_color", l[3])
+	place_l.text = place_text(my_rank, my_total) if my_total > 0 else ""
 	# Сезон: сколько осталось и награда за текущую лигу
 	if season.is_empty():
 		season_l.text = ""
@@ -1517,6 +1603,7 @@ func refresh_profile() -> void:
 	Save.rated_games = int(r.get("games", Save.rated_games))
 	_season_from(r)
 	_latest_from(r)
+	_place_from(r)
 	if current == "online":
 		update_rating_label()
 
@@ -1664,6 +1751,7 @@ func _on_net(m: Dictionary) -> void:
 			Save.rating = int(m.get("rating", Save.rating))
 			Save.rated_games = int(m.get("games", Save.rated_games))
 			_season_from(m)
+			_place_from(m)
 			update_rating_label()
 			lobby_view("search")
 			set_lobby_status("")

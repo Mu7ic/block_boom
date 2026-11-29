@@ -548,6 +548,25 @@ func _run() -> void:
 	Save.skin = 0
 	main.show_screen("menu")
 
+	# Таблица рейтинга: сто строк, своё место, место на странице онлайн-боя
+	check(main.place_text(0, 5000) == tr("Сыграй быстрый бой, чтобы попасть в таблицу"), "ladder: no place before the first ranked battle")
+	check(main.place_text(57, 15000).contains("57") and not main.place_text(57, 15000).contains("~"), "ladder: exact place inside the top 100 (%s)" % main.place_text(57, 15000))
+	check(main.place_text(12400, 15000).contains("~12 400") and main.place_text(12400, 15000).contains("15 000"), "ladder: approximate place outside (%s)" % main.place_text(12400, 15000))
+	var fake_top := []
+	for k in 100:
+		fake_top.append({"name": "Player%d" % k, "rating": 1400 - k * 3, "games": 9, "you": k == 41, "av": {"a": k % 13, "f": ["none", "bronze", "silver", "gold", "rainbow"][k % 5], "l": 1 + k % 30}})
+	main.show_screen("top")
+	main._show_top({"top": fake_top, "rank": 42, "total": 100})
+	await wait(0.8)
+	check(main.top_list.get_child_count() == 100, "ladder: 100 rows are shown (%d)" % main.top_list.get_child_count())
+	await shot("43_top100")
+	main._place_from({"rank": 12400, "total": 15000})
+	main.open_online()
+	await wait(0.5)
+	check(main.place_l.text.contains("~12 400"), "ladder: place on the Online Battle page (%s)" % main.place_l.text)
+	await shot("44_lobby_place")
+	main.show_screen("menu")
+
 	# Лучшие игроки (без сервера — сообщение о связи)
 	main.open_top()
 	await wait(13.0)   # подключение до 6 с + ответ до 5 с
