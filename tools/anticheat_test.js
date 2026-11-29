@@ -10,7 +10,7 @@ const PORT = 8790 + Math.floor(Math.random() * 100);
 const DATA = path.join(os.tmpdir(), `bb-anticheat-${PORT}.json`);
 fs.writeFileSync(DATA, '{"players":{},"daily":{}}');
 const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'server.js')], {
-  env: { ...process.env, PORT, HOST: '127.0.0.1', DATA_FILE: DATA, DURATION_MS: '1200', MAX_NEW_IDS_PER_IP_DAY: '4' },
+  env: { ...process.env, PORT, HOST: '127.0.0.1', DATA_FILE: DATA, DURATION_MS: '1200', MAX_NEW_IDS_PER_IP_DAY: '4', BOT_AFTER_MS: '1500', BB_DEBUG: '1' },
   stdio: 'ignore',
 });
 
@@ -61,7 +61,7 @@ const board = cells => { const b = Array(64).fill(null); cells.forEach(i => { b[
   o = await a.rx('opp');
   check(o.score === 10, `линии без клеток на поле не засчитаны (${o.score})`);
   let ea = await a.rx('end'), eb = await b.rx('end');
-  check(ea.you === 3180 && eb.you === 10 && ea.delta > 0 && eb.delta < 0, `итог боя по честному счёту: ${ea.you}:${eb.you}, рейтинг ${ea.delta}/${eb.delta}`);
+  check(ea.you === 3180 && eb.you === 10 && ea.delta === 10 && eb.delta === -10, `итог боя по честному счёту: ${ea.you}:${eb.you}, рейтинг ${ea.delta}/${eb.delta}`);
 
   // --- 2. Одна пара — не больше 3 рейтинговых боёв в день
   for (let k = 2; k <= 4; k++) {
@@ -74,23 +74,35 @@ const board = cells => { const b = Array(64).fill(null); cells.forEach(i => { b[
   }
   a.close(); b.close();
 
-  // --- 3. Два игрока с одного IP — без рейтинга
+  // --- 3. Одна сеть (семья, два своих телефона): в рейтинг идут 3 боя в день, дальше — без рейтинга
   const c = await open('10.0.0.9'), d = await open('10.0.0.9');
   c.tx({ t: 'quick', id: id('c'), name: 'C' });
   d.tx({ t: 'quick', id: id('d'), name: 'D' });
-  const sc = await c.rx('start');
-  check(sc.ranked === false && sc.why === 'sameNet', `одна сеть: бой без рейтинга (${sc.why})`);
-  c.close(); d.close();
+  let sc = await c.rx('start'); await d.rx('start');
+  check(sc.ranked === true, 'одна сеть: первый бой рейтинговый');
+  let ec = await c.rx('end'); await d.rx('end');
+  check(ec.delta === 0, `ничья 0:0 рейтинг не меняет (${ec.delta})`);
+  for (let k = 2; k <= 3; k++) {
+    c.tx({ t: 'rematch' }); d.tx({ t: 'rematch' });
+    await c.rx('start'); await d.rx('start'); await c.rx('end'); await d.rx('end');
+  }
+  d.close();
+  const x = await open('10.0.0.9');
+  c.tx({ t: 'quick', id: id('c'), name: 'C' });
+  x.tx({ t: 'quick', id: id('7'), name: 'X' });
+  sc = await c.rx('start');
+  check(sc.ranked === false && sc.why === 'sameNet', `одна сеть: четвёртый бой за день — без рейтинга (${sc.why})`);
+  c.close(); x.close();
 
-  // --- 4. Новые профили с одного IP ограничены (в тесте — 4 в день; c и d уже заняли два)
+  // --- 4. Новые профили с одного IP ограничены (в тесте — 4 в день; три уже заняты)
   const e = await open('10.0.0.9');
   const got = [];
-  for (const ch of ['1', '2', '3']) {
+  for (const ch of ['1', '2']) {
     e.tx({ t: 'hello', id: id(ch), name: 'X' });
     await sleep(150);
     got.push(e.q.splice(0).map(m => m.t).join(','));
   }
-  check(got[0] === 'profile' && got[1] === 'profile' && got[2] === 'error', `пятый новый профиль с IP отклонён (${got.join(' | ')})`);
+  check(got[0] === 'profile' && got[1] === 'error', `пятый новый профиль с IP отклонён (${got.join(' | ')})`);
   e.tx({ t: 'hello', id: id('c'), name: 'C' });
   check((await e.rx('profile')).rating > 0, 'старый профиль с этого IP работает');
   e.close();
@@ -115,6 +127,62 @@ const board = cells => { const b = Array(64).fill(null); cells.forEach(i => { b[
   const n = g.q.filter(m => m.t === 'topList').length;
   check(n > 0 && n <= 80, `из 200 запросов подряд обработано ${n}`);
   g.close();
+
+  // --- 8. Бот-соперник: старая версия игры ждёт человека, новая через 1,5 с (в тесте) получает бота
+  const old = await open('10.0.0.60');
+  old.tx({ t: 'quick', id: id('5'), name: 'Old' });
+  await sleep(2600);
+  check(!old.q.some(m => m.t === 'start'), 'игра без поддержки бота-соперника остаётся в очереди');
+  old.close();
+  const h = await open('10.0.0.61');
+  const hello = async () => { h.tx({ t: 'hello', id: id('6'), name: 'H' }); return (await h.rx('profile')).rating; };
+  h.tx({ t: 'quick', id: id('6'), name: 'H', sim: 1 });
+  let sb = await h.rx('start', 5000);
+  check(sb.sim && sb.sim.target >= 600 && sb.ranked === true && typeof sb.opponent === 'string' && sb.opponent.length > 1,
+    `через 1,5 с — бой с ботом «${sb.opponent}», его итог ${sb.sim && sb.sim.target}`);
+  check(sb.sim.pity === false, 'первый бот — обычной силы');
+  await sleep(3100);
+  h.tx({ t: 'state', score: 40, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
+  let eh = await h.rx('end');
+  check(eh.you === 40 && eh.them === sb.sim.target && eh.delta < 0, `итог объявляет сервер: ${eh.you}:${eh.them}, рейтинг ${eh.delta}`);
+  // второе поражение — выходом из боя
+  h.tx({ t: 'leave' });
+  const r1 = await hello();
+  h.tx({ t: 'quick', id: id('6'), name: 'H', sim: 1 });
+  sb = await h.rx('start', 5000);
+  await sleep(500);
+  h.tx({ t: 'leave' });
+  const r2 = await hello();
+  check(r2 < r1, `выход из боя с ботом — поражение (${r1} → ${r2})`);
+  // после двух поражений новичку достаётся бот послабее
+  let pity = false;
+  for (let k = 0; k < 2 && !pity; k++) {   // порог — 2 или 3 поражения подряд
+    h.tx({ t: 'quick', id: id('6'), name: 'H', sim: 1 });
+    sb = await h.rx('start', 5000);
+    pity = sb.sim.pity === true;
+    await sleep(300);
+    if (!pity) h.tx({ t: 'leave' });
+  }
+  check(pity, 'после 2–3 поражений подряд новичок получает бота послабее');
+  await sleep(3000);
+  h.tx({ t: 'state', score: 40, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
+  await h.rx('end');
+  h.tx({ t: 'rematch' });
+  await sleep(4200);
+  const ans = h.q.map(m => m.t).filter(t => t === 'start' || t === 'oppLeft');
+  check(ans.length === 1, `бот отвечает на реванш как человек: ${ans[0] === 'start' ? 'согласился' : 'ушёл'}`);
+  h.close();
+
+  // --- 9. Победа над соперником с рейтингом выше: +12, а он теряет 8 (у H после поражений рейтинг ниже 1000)
+  const u = await open('10.0.0.50'), v = await open('10.0.0.51');
+  u.tx({ t: 'quick', id: id('6'), name: 'H' });
+  v.tx({ t: 'quick', id: id('8'), name: 'New' });
+  await u.rx('start'); await v.rx('start');
+  await sleep(3100);
+  u.tx({ t: 'state', score: 40, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
+  const eu = await u.rx('end'), ev = await v.rx('end');
+  check(eu.delta === 12 && ev.delta === -8, `слабый победил сильного: ${eu.delta}/${ev.delta}`);
+  u.close(); v.close();
 })().catch(e => { console.log('FAIL ' + e.message); fails++; }).finally(() => {
   srv.kill();
   try { fs.unlinkSync(DATA); } catch (e) { /* уже удалён */ }

@@ -1273,7 +1273,7 @@ func _season_from(r: Dictionary) -> void:
 func quick_match() -> void:
 	if not await ensure_connected():
 		return
-	Net.send({"t": "quick", "id": Save.player_id, "name": player_name()})
+	Net.send({"t": "quick", "id": Save.player_id, "name": player_name(), "sim": 1})
 
 
 func cancel_search() -> void:

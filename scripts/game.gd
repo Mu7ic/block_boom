@@ -31,6 +31,7 @@ var duel := {}
 var bot := {}
 var opp_name := "Соперник"
 var ranked := false                   ## онлайн-бой из быстрого поиска (меняет рейтинг)
+var unranked_why := ""                ## почему быстрый бой идёт без рейтинга (от сервера)
 var daily_day := ""                   ## вызов дня: дата (UTC) и генератор с общим для всех зерном
 var daily_rng := RandomNumberGenerator.new()
 var moves := 0                        ## ходов в уровне Аркады (для звёзд)
@@ -1057,9 +1058,10 @@ func render_bot(hi := -1) -> void:
 	bot_tray.set_pieces(bot.pieces, [false, false, false])
 	if hi >= 0:
 		bot_tray.set_thinking(hi)
-	bot_score_l.text = str(bot.score)
+	var os := _opp_score()
+	bot_score_l.text = str(os)
 	if opp_score_l:
-		opp_score_l.text = str(bot.score)
+		opp_score_l.text = str(os)
 
 
 func bot_float(text: String) -> void:
@@ -1133,6 +1135,8 @@ func apply_bot_move(mv: Dictionary) -> void:
 					_set_bot_skin(bot.skin)
 					bot_float(tr("новый стиль")))
 	bot.score += gained
+	if duel.has("sim"):
+		gained = _sim_step(p.cells.size(), n)
 
 	bot.pieces[mv.i] = null
 	if bot.pieces.all(func(x): return x == null):
@@ -1144,7 +1148,8 @@ func apply_bot_move(mv: Dictionary) -> void:
 	for idx in cleared:
 		bot_board.anim_clear(idx, old[idx], 0.0)
 	if n > 0:
-		bot_float("+%d" % gained)
+		if gained > 0:
+			bot_float("+%d" % gained)
 		Audio.sfx("botClear")
 	if not bot.get("refilling", false):
 		_bot_check_stuck()
@@ -1245,11 +1250,14 @@ func _process(_dt: float) -> void:
 		if t <= 0 and not finished:
 			finished = true
 			bot_status.text = tr("подсчёт…")
+			if duel.has("sim"):
+				duel.sim.shown = duel.sim.target   # к концу боя счёт бота приходит к своему итогу
+				render_bot()
 			# Итог объявляет сервер; если он не ответит — считаем по своим данным
 			var tok := _bot_tok
 			later(4.5, func():
 				if tok == _bot_tok:
-					end_online(score, bot.get("score", 0), ""))
+					end_online(score, _opp_score(), ""))
 	elif now() >= duel.next_tick:
 		duel.next_tick += 1.0
 		duel.time_left -= 1
@@ -1387,13 +1395,17 @@ func start_online_match(m: Dictionary) -> void:
 	opp_name = str(m.get("opponent", tr("Соперник"))).substr(0, 16)
 	ranked = bool(m.get("ranked", false))
 	start_game("online")
-	# Быстрый бой может идти без рейтинга — сервер сообщает почему
-	var why := str(m.get("why", ""))
-	if why == "sameNet":
-		later(4.0, func(): main.toast(tr("Вы с соперником в одной сети — этот бой без рейтинга")))
-	elif why == "pairLimit":
-		later(4.0, func(): main.toast(tr("С этим соперником рейтинг сегодня уже разыгран — бой без рейтинга")))
-	_new_bot(false)
+	# Быстрый бой может идти без рейтинга — сервер сообщает почему; повторяем это и в итогах боя
+	unranked_why = str(m.get("why", ""))
+	if unranked_why != "":
+		later(4.0, func(): main.toast(_why_text()))
+	# Соперника не нашлось — сервер прислал бой с ботом: его поле ведёт сама игра
+	var sim = m.get("sim")
+	_new_bot(sim is Dictionary)
+	if sim is Dictionary:
+		refill_bot()
+		bot.skin = clampi(int(sim.get("skin", 0)), 0, BB.SKINS.size() - 1)
+		_set_bot_skin(bot.skin)
 	render_bot()
 	bot_head.text = ("⚡ " if ranked else "🧑 ") + opp_name
 	bot_status.text = tr("готовится…")
@@ -1401,6 +1413,8 @@ func start_online_match(m: Dictionary) -> void:
 	ov_duel.right.visible = true
 	var dur: float = float(m.get("duration", 180000)) / 1000.0
 	duel = {"online": true, "time_left": roundi(dur)}
+	if sim is Dictionary:
+		duel.sim = {"target": maxi(0, int(sim.get("target", 0))), "shown": 0, "dur": dur}
 	update_timer()
 	finished = true   # пока идёт отсчёт, ходить нельзя
 	var token := _bot_tok
@@ -1411,6 +1425,8 @@ func start_online_match(m: Dictionary) -> void:
 		duel.end_at = now() + dur
 		bot_status.text = tr("играет")
 		send_state()
+		if duel.has("sim"):
+			schedule_bot()
 	var alive := func() -> bool: return token == _bot_tok
 	main.countdown(roundi(float(m.get("countdown", 3000)) / 1000.0), go, alive)
 
@@ -1430,6 +1446,8 @@ func end_online(you: int, them: int, note: String, rm := {}) -> void:
 		ov_duel.title.text = tr("Ты победил! 🏆") if you > them else (tr("%s победил") % opp_name if you < them else tr("Ничья 🤝"))
 	_set_text(ov_duel, tr("Ты [b]%d[/b] : [b]%d[/b] %s") % [you, them, _esc(opp_name)])
 	_rating_result(rm)
+	if unranked_why != "" and note == "":
+		_append_text(ov_duel, "\n[font_size=24][color=#ffffffaa]" + _why_text() + "[/color][/font_size]")
 	if note != "" or you > them:
 		Missions.add("win")
 		Missions.add_xp(Missions.XP_WIN)
@@ -1438,6 +1456,32 @@ func end_online(you: int, them: int, note: String, rm := {}) -> void:
 	later(0.4, func():
 		_show_overlay(ov_duel)
 		_result_sound(you, them, note != ""))
+
+
+func _why_text() -> String:
+	if unranked_why == "sameNet":
+		return tr("Без рейтинга: с соперниками из своей сети в рейтинг идут 3 боя в день")
+	return tr("Без рейтинга: с этим соперником сегодня уже сыграно 3 рейтинговых боя")
+
+
+## Счёт соперника на экране. У бота-соперника он идёт к итогу, который выбрал сервер.
+func _opp_score() -> int:
+	return int(duel.sim.shown) if duel.has("sim") else int(bot.get("score", 0))
+
+
+## Бот-соперник сделал ход: двигаем его счёт на экране по плану к итогу сервера
+func _sim_step(cells: int, lines: int) -> int:
+	var sm: Dictionary = duel.sim
+	var left: float = clampf((duel.get("end_at", now() + sm.dur) - now()) / maxf(1.0, sm.dur), 0.0, 1.0)
+	var want := int(sm.target * pow(1.0 - left, 1.15) / 10.0) * 10   # в начале боя счёт растёт медленнее
+	var before: int = sm.shown
+	if lines > 0:
+		sm.shown = maxi(sm.shown, want)
+	else:
+		# Ход без линий: очки за клетки и часть отставания от плана, чтобы счёт не замирал надолго
+		var step := maxi(cells * 10, int((want - sm.shown) * 0.3 / 10.0) * 10)
+		sm.shown = mini(sm.shown + step, maxi(sm.shown, want))
+	return sm.shown - before
 
 
 ## Новый рейтинг от сервера: запоминаем и показываем под счётом
@@ -1487,7 +1531,7 @@ func on_net(m: Dictionary) -> bool:
 			return true
 		"oppLeft":
 			if mode == "online" and not duel.is_empty():
-				end_online(score, bot.get("score", 0), tr("Соперник вышел — победа! 🏆"), m)
+				end_online(score, _opp_score(), tr("Соперник вышел — победа! 🏆"), m)
 				return true
 			if mode == "online" and ov_duel.root.visible:
 				ov_duel.right.visible = false
@@ -1498,7 +1542,7 @@ func on_net(m: Dictionary) -> bool:
 				stop_duel()
 				finished = true
 				ov_duel.title.text = tr("Связь потеряна 📡")
-				_set_text(ov_duel, tr("Ты [b]%d[/b] : [b]%d[/b] %s") % [score, bot.get("score", 0), _esc(opp_name)])
+				_set_text(ov_duel, tr("Ты [b]%d[/b] : [b]%d[/b] %s") % [score, _opp_score(), _esc(opp_name)])
 				ov_duel.right.visible = false
 				_show_overlay(ov_duel)
 				return true

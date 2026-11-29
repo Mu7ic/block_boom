@@ -74,11 +74,13 @@ function restoreAllowed(ip) {
 
 // ---------- Защита от накруток ----------
 // 1. Договорные бои: одна и та же пара разыгрывает рейтинг не больше PAIR_RATED_PER_DAY раз в день,
-//    а бой двух игроков с одного IP (одна сеть, два своих телефона) идёт без рейтинга.
+//    а игрок с соперниками из своей сети (один IP: семья, два своих телефона) — не больше
+//    SAME_NET_RATED_PER_DAY раз в день. Дальше бои идут, но без рейтинга.
 // 2. Счёт: сервер ведёт серию комбо и число клеток на поле каждого игрока и не принимает ход,
 //    который даёт больше очков, чем возможно по правилам (см. checkMove).
 // 3. Частота: ограничены соединения и сообщения с одного IP, новые профили и результаты вызова дня.
 const PAIR_RATED_PER_DAY = 3;
+const SAME_NET_RATED_PER_DAY = 3;
 const MAX_CONN_PER_IP = Number(process.env.MAX_CONN_PER_IP) || 12;
 const MAX_MSG_PER_10S = 80;          // сообщений с одного соединения за 10 секунд
 const MAX_NEW_IDS_PER_IP_DAY = Number(process.env.MAX_NEW_IDS_PER_IP_DAY) || 20;
@@ -89,6 +91,7 @@ const DAILY_MIN_GAP = 8000;          // результат вызова дня �
 const SCORE = { cell: 10, line: 100, perfect: 3000, grace: 3 };   // как в scripts/scoring.gd
 
 const pairRated = {};    // день → { 'idA|idB': число рейтинговых боёв }
+const sameNetRated = {}; // день → { id: число рейтинговых боёв с соперником из своей сети }
 const newIds = {};       // день → { ip: число новых профилей }
 const connByIp = new Map();
 const pairKey = (a, b) => [a.pid, b.pid].sort().join('|');
@@ -102,9 +105,14 @@ const peek = (table, key) => (table[dayStr()] || {})[key] || 0;
 
 // Почему бой этой пары не идёт в рейтинг ('' — идёт)
 function unrankedWhy(a, b) {
-  if (a.ip && a.ip === b.ip) return 'sameNet';
   if (peek(pairRated, pairKey(a, b)) >= PAIR_RATED_PER_DAY) return 'pairLimit';
+  if (a.ip && a.ip === b.ip && Math.max(peek(sameNetRated, a.pid), peek(sameNetRated, b.pid)) >= SAME_NET_RATED_PER_DAY) return 'sameNet';
   return '';
+}
+// Рейтинговый бой состоялся — учитываем его в дневных лимитах
+function countRated(a, b) {
+  bump(pairRated, pairKey(a, b));
+  if (a.ip && a.ip === b.ip) { bump(sameNetRated, a.pid); bump(sameNetRated, b.pid); }
 }
 
 // Новый профиль с этого IP: false — лимит на сегодня исчерпан
@@ -166,7 +174,7 @@ const publicProfile = p => ({
 
 // ---------- Сезоны: неделя с понедельника (UTC) ----------
 // В конце сезона игрок, сыгравший хотя бы один рейтинговый бой, получает ключи по лиге,
-// а рейтинг наполовину возвращается к стартовому — чтобы каждую неделю было за что бороться.
+// а рейтинг у всех сбрасывается к стартовому — каждую неделю гонка начинается заново.
 const SEASON_KEYS = [[1600, 6], [1400, 4], [1250, 3], [1100, 2], [0, 1]];
 function seasonStart(ms = Date.now()) {
   const d = new Date(ms);
@@ -179,27 +187,37 @@ function rollSeason(p) {
   if (p.season === cur) return;
   if (p.season && p.seasonGames > 0) {
     p.reward = { season: p.season, rating: p.rating, keys: SEASON_KEYS.find(([r]) => p.rating >= r)[1] };
-    p.rating = Math.round(START_RATING + (p.rating - START_RATING) * 0.5);
   }
+  if (p.season) p.rating = START_RATING;
   p.season = cur;
   p.seasonGames = 0;
   saveDb();
 }
 
-// Рейтинг Эло: новичкам (меньше 10 боёв) рейтинг меняется быстрее
-function rate(pa, pb, result) {   // result: 1 — победил a, 0 — b, 0.5 — ничья
-  rollSeason(pa); rollSeason(pb);
-  pa.seasonGames = (pa.seasonGames || 0) + 1;
-  pb.seasonGames = (pb.seasonGames || 0) + 1;
-  const ea = 1 / (1 + Math.pow(10, (pb.rating - pa.rating) / 400));
-  const ka = pa.games < 10 ? 40 : 24, kb = pb.games < 10 ? 40 : 24;
-  const da = Math.round(ka * (result - ea));
-  const dbb = Math.round(kb * ((1 - result) - (1 - ea)));
-  pa.rating = Math.max(0, pa.rating + da);
-  pb.rating = Math.max(0, pb.rating + dbb);
-  pa.games++; pb.games++;
-  if (result === 1) pa.wins++; else if (result === 0) pb.wins++;
+// Рейтинг: победа +10, поражение −10. Победил соперника с рейтингом выше — +12, а он теряет только 8.
+// Ничья рейтинг не меняет.
+const WIN_PTS = 10, UPSET_WIN = 12, UPSET_LOSS = 8;
+function points(winnerRating, loserRating) {
+  return winnerRating < loserRating ? [UPSET_WIN, -UPSET_LOSS] : [WIN_PTS, -WIN_PTS];
+}
+// Итог боя для одного игрока: won — true/false/null (ничья); oppRating — рейтинг соперника до боя
+function settle(p, won, oppRating, score) {
+  rollSeason(p);
+  p.seasonGames = (p.seasonGames || 0) + 1;
+  p.games++;
+  let d = 0;
+  if (won === true) { d = points(p.rating, oppRating)[0]; p.wins++; p.lossStreak = 0; p.pityAt = 2 + (Math.random() < 0.5 ? 1 : 0); }
+  else if (won === false) { d = points(oppRating, p.rating)[1]; p.lossStreak = (p.lossStreak || 0) + 1; }
+  p.rating = Math.max(0, p.rating + d);
+  // Средний счёт игрока в боях — по нему подбирается сила бота-соперника
+  if (score > 0) p.avg = p.avg ? Math.round(p.avg * 0.7 + score * 0.3) : score;
   saveDb();
+  return d;
+}
+function rate(pa, pb, result, sa = 0, sb = 0) {   // result: 1 — победил a, 0 — b, 0.5 — ничья
+  const ra = pa.rating, rb = pb.rating;
+  const da = settle(pa, result === 0.5 ? null : result === 1, rb, sa);
+  const dbb = settle(pb, result === 0.5 ? null : result === 0, ra, sb);
   return [da, dbb];
 }
 
@@ -414,18 +432,78 @@ function finish(room) {
   if (!a || !b) return;
   const sa = room.scores.get(a) || 0, sb = room.scores.get(b) || 0;
   const ra = {}, rb = {};
-  if (room.rated) { applyRating(a, b, sa > sb ? 1 : sa < sb ? 0 : 0.5, ra, rb); bump(pairRated, pairKey(a, b)); }
+  if (room.rated) { applyRating(a, b, sa > sb ? 1 : sa < sb ? 0 : 0.5, ra, rb, sa, sb); countRated(a, b); }
   send(a, { t: 'end', you: sa, them: sb, ...ra });
   send(b, { t: 'end', you: sb, them: sa, ...rb });
 }
 
 // Обновить рейтинг пары; в out-объекты кладём новый рейтинг и изменение для сообщений
-function applyRating(a, b, result, outA, outB) {
+function applyRating(a, b, result, outA, outB, sa = 0, sb = 0) {
   const pa = db.players[a.pid], pb = db.players[b.pid];
   if (!pa || !pb) return;
-  const [da, dbb] = rate(pa, pb, result);
+  const [da, dbb] = rate(pa, pb, result, sa, sb);
   Object.assign(outA, { rating: pa.rating, delta: da });
   Object.assign(outB, { rating: pb.rating, delta: dbb });
+}
+
+// ---------- Бот-соперник в быстром бою ----------
+// Если за BOT_AFTER_MS живой соперник не нашёлся, игрок получает бой с ботом, который выглядит как игрок:
+// имя из списка, свой стиль блоков, смайлики, реванш. Новичку после серии поражений бот достаётся
+// сразу и послабее. Поле бота рисует сама игра, а его итоговый счёт заранее выбирает сервер
+// (bot.target), поэтому подделать исход боя с ботом из игры нельзя.
+const BOT_AFTER_MS = Number(process.env.BOT_AFTER_MS) || 10000;
+const NEWBIE_GAMES = 20;             // до стольких боёв игрок считается новичком
+const BOT_START_AVG = 9000;          // счёт, от которого считаем силу бота, пока у игрока нет своих боёв
+const BOT_NAMES = ['Алекс', 'Мария', 'Тимур', 'Лейла', 'Данияр', 'Соня', 'Артём', 'Камила', 'Рустам', 'Вика', 'Нодир', 'Аня',
+  'Фарход', 'Катя', 'Бахтиёр', 'Оля', 'Саша', 'Зарина', 'Макс', 'Диана', 'Shark', 'Luna', 'Neo', 'Kira', 'Max77', 'Nika',
+  'Leo', 'Mila', 'Timka', 'Dasha', 'Falcon', 'Sunny', 'Zed', 'Alina', 'Rex', 'Vera', 'Bobur', 'Yuki', 'Tom', 'Emi'];
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+function startBotMatch(ws, pity) {
+  const p = db.players[ws.pid];
+  if (!p) return;
+  const room = {
+    code: newCode(), players: [ws], state: 'waiting', ranked: true,
+    bot: { name: BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)], rating: Math.max(0, p.rating + Math.round(rnd(-40, 40))), pity, skin: Math.floor(Math.random() * 20) },
+  };
+  rooms.set(room.code, room);
+  ws.room = room;
+  startBotRound(room);
+}
+
+function startBotRound(room) {
+  const ws = room.players[0], p = db.players[ws.pid], bot = room.bot;
+  clearTimeout(room.endTimer); clearTimeout(room.botLeave);
+  // Обычный бот — на уровне игрока (выигрывает примерно половину), бот для новичка после поражений — слабее
+  const k = bot.pity ? rnd(0.4, 0.7) : rnd(0.7, 1.3);
+  bot.target = Math.max(600, Math.round((p.avg || BOT_START_AVG) * k / 10) * 10);
+  room.state = 'playing';
+  room.rated = true;
+  room.check = new Map([[ws, { score: 0, claimed: 0, combo: 0, miss: 0, cnt: 0, at: Date.now(), tok: MOVE_BURST, bad: 0 }]]);
+  room.scores = new Map([[ws, 0]]);
+  room.ready = new Set();
+  room.endAt = Date.now() + COUNTDOWN + DURATION;
+  send(ws, { t: 'start', countdown: COUNTDOWN, duration: DURATION, opponent: bot.name, ranked: true, why: '',
+    sim: { target: bot.target, skin: bot.skin, ...(process.env.BB_DEBUG ? { pity: !!bot.pity } : {}) } });
+  room.endTimer = setTimeout(() => finishBot(room), COUNTDOWN + DURATION + GRACE);
+  // Иногда бот присылает смайлик посреди боя
+  if (Math.random() < 0.4) setTimeout(() => { if (room.state === 'playing') send(room.players[0], { t: 'emoji', e: Math.floor(Math.random() * 5) }); }, COUNTDOWN + rnd(0.2, 0.9) * DURATION);
+}
+
+function finishBot(room, left = false) {
+  room.state = 'ended';
+  clearTimeout(room.endTimer);
+  const ws = room.players[0];
+  const p = ws && db.players[ws.pid];
+  if (!p) return;
+  const sa = room.scores.get(ws) || 0, sb = room.bot.target;
+  const won = left ? false : sa > sb ? true : sa < sb ? false : null;
+  const delta = settle(p, won, room.bot.rating, left ? 0 : sa);
+  if (won === true) room.bot.pity = false;
+  if (left) return;
+  send(ws, { t: 'end', you: sa, them: sb, rating: p.rating, delta });
+  // Не дождавшись реванша, бот «уходит», как ушёл бы человек
+  room.botLeave = setTimeout(() => { if (room.state === 'ended') send(ws, { t: 'oppLeft' }); }, rnd(6000, 14000));
 }
 
 function unqueue(ws) {
@@ -440,9 +518,10 @@ function matchQueue() {
     const a = queue[i];
     const ra = db.players[a.ws.pid]?.rating ?? START_RATING;
     let best = -1, bestDiff = Infinity;
+    if (a.pity) continue;                    // новичку после серии поражений нужен бот, а не живой соперник
     for (let j = i + 1; j < queue.length; j++) {
       const b = queue[j];
-      if (b.ws.pid === a.ws.pid) continue;   // один игрок в двух окнах
+      if (b.pity || b.ws.pid === a.ws.pid) continue;   // один игрок в двух окнах
       const rb = db.players[b.ws.pid]?.rating ?? START_RATING;
       const diff = Math.abs(ra - rb);
       const allow = 150 + 40 * Math.min((now - a.since) / 1000, (now - b.since) / 1000);
@@ -461,12 +540,27 @@ function matchQueue() {
     startMatch(r);
   }
 }
-setInterval(matchQueue, 1000);
+// Кому живой соперник не нашёлся вовремя — бот (только игрокам, чья версия игры это умеет)
+function botQueue() {
+  const now = Date.now();
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const q = queue[i];
+    if (!q.sim || now < q.botAt) continue;
+    queue.splice(i, 1);
+    startBotMatch(q.ws, q.pity);
+  }
+}
+setInterval(() => { matchQueue(); botQueue(); }, 500);
 
 function leave(ws) {
   unqueue(ws);
   const room = ws.room;
   if (!room) return;
+  if (room.bot) {
+    if (room.state === 'playing') finishBot(room, true);   // вышел из боя — поражение
+    clearTimeout(room.endTimer); clearTimeout(room.botLeave);
+    room.state = 'ended';
+  }
   ws.room = null;
   room.players = room.players.filter(p => p !== ws);
   const rest = room.players[0];
@@ -475,7 +569,7 @@ function leave(ws) {
     if (room.state === 'playing') {
       clearTimeout(room.endTimer);
       room.state = 'ended';
-      if (room.rated) { applyRating(rest, ws, 1, msg, {}); bump(pairRated, pairKey(rest, ws)); }   // вышел из рейтингового боя — поражение
+      if (room.rated) { applyRating(rest, ws, 1, msg, {}); countRated(rest, ws); }   // вышел из рейтингового боя — поражение
     }
     send(rest, msg);
   }
@@ -526,7 +620,8 @@ wss.on('connection', (ws, req) => {
         leave(ws);
         ws.pid = m.id;
         ws.name = cleanName(m.name);
-        queue.push({ ws, since: Date.now() });
+        const pity = !!m.sim && p.games < NEWBIE_GAMES && (p.lossStreak || 0) >= (p.pityAt || 2);
+        queue.push({ ws, since: Date.now(), sim: !!m.sim, pity, botAt: Date.now() + (pity ? rnd(0.3, 0.6) * BOT_AFTER_MS : BOT_AFTER_MS) });
         send(ws, { ...publicProfile(p), t: 'queued' });
         matchQueue();
         break;
@@ -642,6 +737,10 @@ wss.on('connection', (ws, req) => {
         const e = Math.floor(Number(m.e));
         if (!room || !(e >= 0 && e < 16) || Date.now() - (ws.emojiAt || 0) < 900) return;
         ws.emojiAt = Date.now();
+        if (room.bot) {   // бот иногда отвечает смайликом
+          if (Math.random() < 0.35) setTimeout(() => { if (ws.room === room) send(ws, { t: 'emoji', e: Math.floor(Math.random() * 5) }); }, rnd(900, 2500));
+          break;
+        }
         send(other(room, ws), { t: 'emoji', e });
         break;
       }
@@ -652,6 +751,16 @@ wss.on('connection', (ws, req) => {
         break;
       }
       case 'rematch': {
+        if (room && room.bot && room.state === 'ended' && !room.botAnswer) {
+          // Бот отвечает на реванш как человек: подумает пару секунд и чаще соглашается
+          clearTimeout(room.botLeave);
+          room.botAnswer = setTimeout(() => {
+            room.botAnswer = null;
+            if (ws.room !== room || room.state !== 'ended') return;
+            if (Math.random() < 0.65) startBotRound(room); else send(ws, { t: 'oppLeft' });
+          }, rnd(1200, 3500));
+          return;
+        }
         if (!room || room.state !== 'ended' || room.players.length < 2) return;
         room.ready.add(ws);
         send(other(room, ws), { t: 'oppRematch' });

@@ -33,6 +33,9 @@ func _run() -> void:
 		print("E2E no match")
 		get_tree().quit(1)
 		return
+	var target: int = int(g.duel.sim.target) if g.duel.has("sim") else -1   # бой с ботом-соперником
+	var shown_max := 0
+	var name_shown: String = g.bot_head.text
 	await get_tree().create_timer(3.4).timeout   # отсчёт
 	var moves := 0
 	while not g.finished and not g.duel.is_empty():
@@ -52,10 +55,12 @@ func _run() -> void:
 		if not best.is_empty() and not g.finished and not g.duel.is_empty():
 			g.place(best.i, g.pieces[best.i], best.m.r, best.m.c)
 			moves += 1
+		if g.duel.has("sim"):
+			shown_max = maxi(shown_max, int(g.duel.sim.shown))
 		await get_tree().create_timer(0.3).timeout
 	for k in 80:   # ждём итог от сервера
 		if g.last_result != [0, 0]:
 			break
 		await get_tree().create_timer(0.1).timeout
-	print("E2E score=%d moves=%d result=%s ranked=%s" % [g.score, moves, str(g.last_result), str(g.ranked)])
+	print("E2E score=%d moves=%d result=%s ranked=%s target=%d shown_max=%d bot_local=%d head=%s rating=%d" % [g.score, moves, str(g.last_result), str(g.ranked), target, shown_max, int(g.bot.get("score", 0)), name_shown, Save.rating])
 	get_tree().quit()
