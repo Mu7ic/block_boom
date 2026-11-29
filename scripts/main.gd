@@ -107,7 +107,7 @@ var cd_label: Label
 const TUT := [
 	["Перетаскивай фигуры", "Бери фигуру снизу и ставь на поле. Хватать можно за любое место вокруг фигуры."],
 	["Собирай линии", "Заполни строку или столбец целиком — они исчезнут и дадут очки. Убирай линии почаще: комбо растёт ×2, ×3, ×4… и не сгорает, пока между линиями не больше двух ходов."],
-	["Несколько линий сразу", "Чем больше линий за один ход, тем больше очков. 3 и больше — новый стиль блоков. Собери все 20!"],
+	["Несколько линий сразу", "Чем больше линий за один ход, тем больше очков. 3 и больше — блоки меняют стиль на следующий из твоей коллекции. Новые стили — в сундуках и за уровни."],
 	["Четыре режима", "Классика — играй на рекорд.\nАркада — 30 уровней, собирай фрукты.\nПротив бота и онлайн — кто больше за 3 минуты."],
 ]
 
@@ -148,7 +148,10 @@ func _ready() -> void:
 		toast(tr("🎯 Задание выполнено! +🔑") + "\n" + txt)
 		Audio.sfx("record"))
 	Missions.level_up.connect(func(lvl: int):
-		toast(tr("⭐ Уровень %d! +🔑") % lvl)
+		var txt := tr("⭐ Уровень %d! +🔑") % lvl
+		for nm in Missions.last_skins:
+			txt += "\n" + tr("Новый стиль блоков: %s! 🎨") % tr(nm)
+		toast(txt)
 		Audio.sfx("record"))
 	_build_login()
 	show_screen("splash")
@@ -470,8 +473,13 @@ func update_menu() -> void:
 	upd_btn.visible = int(Save.get_v("latest", 0)) > BB.BUILD
 	# Сундуки за уровни, набранные до появления наград, выдаём при первом входе
 	var late := Missions.sync_level_rewards()
-	if late > 0:
-		toast(tr("Награды за уровень: 🎁×%d\nОткрой сундуки в заданиях") % late)
+	if late > 0 or not Missions.last_skins.is_empty():
+		var lines := []
+		if late > 0:
+			lines.append(tr("Награды за уровень: 🎁×%d\nОткрой сундуки в заданиях") % late)
+		for nm in Missions.last_skins:
+			lines.append(tr("Новый стиль блоков: %s! 🎨") % tr(nm))
+		toast("\n".join(lines))
 	var li := Missions.level_info()
 	menu_av.set_avatar(Save.avatar, Save.frame)
 	lvl_l.text = tr("⭐ Ур. %d") % li.level
@@ -556,10 +564,19 @@ func _build_collection() -> void:
 	coll_grid.add_theme_constant_override("h_separation", 16)
 	coll_grid.add_theme_constant_override("v_separation", 16)
 	v.add_child(UI.centered(coll_grid))
-	var hint := UI.label("Стили открываются, когда сносишь 3+ линии за ход, и в сундуке заданий. Нажми на стиль — начнёшь игру с ним.", 25, Color(1, 1, 1, 0.6), UI.F_REG)
+	var hint := UI.label("Новые стили — в сундуках, за уровни и за лигу в конце сезона. Нажми на стиль — начнёшь игру с ним.", 25, Color(1, 1, 1, 0.6), UI.F_REG)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size = Vector2(560, 0)
 	v.add_child(UI.centered(hint))
+	# Смена стиля после 3+ линий: по кругу среди открытых стилей; можно выключить и играть одним
+	shuffle_btn = UI.button("", Color(1, 1, 1, 0.14), Color.WHITE, 25, Vector2(0, 68))
+	_pad(shuffle_btn, 28)
+	shuffle_btn.pressed.connect(func():
+		Audio.sfx("click")
+		Save.skin_shuffle = not Save.skin_shuffle
+		_refresh_shuffle())
+	v.add_child(UI.centered(shuffle_btn))
+	_refresh_shuffle()
 	var sp2 := Control.new()
 	sp2.custom_minimum_size = Vector2(0, 16)
 	v.add_child(sp2)
@@ -601,6 +618,14 @@ func _build_collection() -> void:
 
 ## Карточки стилей пересобираются, только если изменился набор открытых стилей: создание 45 карточек
 ## на телефоне занимает заметное время. Выбор стиля меняет одни рамки (select_skin).
+var shuffle_btn: Button
+
+
+func _refresh_shuffle() -> void:
+	shuffle_btn.text = tr("🔀 Менять стиль после 3 линий: да") if Save.skin_shuffle else tr("🔒 Играть одним стилем: смена выключена")
+	shuffle_btn.modulate.a = 1.0 if Save.skin_shuffle else 0.75
+
+
 var _coll_sig := ""
 var _coll_cards: Array = []     ## [{i, sb}] — рамки карточек стилей
 

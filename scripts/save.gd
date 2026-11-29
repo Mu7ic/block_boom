@@ -254,6 +254,12 @@ var bg_theme: String:
 	set(v): set_v("theme", v)
 
 
+## Менять ли стиль блоков после 3+ линий за ход (по кругу среди открытых стилей)
+var skin_shuffle: bool:
+	get: return get_v("shuffle", true)
+	set(v): set_v("shuffle", v)
+
+
 # ---------- Профиль: аватар и рамка ----------
 var avatar: int:
 	get: return clampi(int(get_v("avatar", 0)), 0, BB.AVATARS.size() - 1)

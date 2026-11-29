@@ -216,7 +216,11 @@ func add_xp(n: int) -> void:
 
 ## Выдать сундуки за уровни, которые ещё не отмечены (в том числе набранные до появления наград).
 ## Возвращает число выданных сундуков.
+var last_skins: Array = []     ## названия стилей, выданных последним вызовом sync_level_rewards
+
+
 func sync_level_rewards() -> int:
+	last_skins = []
 	var lvl: int = level_info().level
 	var claimed := int(Save.get_v("lvl_claimed", 1))
 	if lvl <= claimed:
@@ -225,6 +229,17 @@ func sync_level_rewards() -> int:
 	for l in range(claimed + 1, lvl + 1):
 		if BB.LEVEL_CHESTS.has(l):
 			chests += 1
+		if BB.LEVEL_SKINS.has(l):
+			# Стиль за уровень: случайный из обычных, ещё не открытых
+			var got := Save.got()
+			var pool := []
+			for i in BB.BASE_SKINS:
+				if not got.has(BB.SKINS[i][0]):
+					pool.append(i)
+			if not pool.is_empty():
+				var pick: int = pool[randi() % pool.size()]
+				Save.add_skin(BB.SKINS[pick][0])
+				last_skins.append(BB.SKINS[pick][1])
 	Save.set_v("lvl_claimed", lvl)
 	keys += chests * KEYS_PER_CHEST
 	return chests

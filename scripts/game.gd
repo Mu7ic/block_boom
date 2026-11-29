@@ -682,7 +682,20 @@ func apply_skin(i: int, remember := true) -> void:
 	fx.ghost_skin = i
 	if remember:
 		Save.skin = i
-		Save.add_skin(BB.SKINS[i][0])
+
+
+## Следующий открытый стиль по порядку коллекции. Тот же, если смена выключена или стиль всего один.
+func next_owned_skin() -> int:
+	if not Save.skin_shuffle:
+		return skin_idx
+	var got := Save.got()
+	var owned := []
+	for i in BB.SKINS.size():
+		if got.has(BB.SKINS[i][0]):
+			owned.append(i)
+	if owned.size() < 2:
+		return skin_idx
+	return owned[(owned.find(skin_idx) + 1) % owned.size()]
 
 
 func leave_game() -> void:
@@ -856,16 +869,17 @@ func place(i: int, p: Dictionary, r: int, c: int) -> void:
 				float_text(tr("Чистое поле!"), "+%d" % Scoring.PERFECT if mode != "arcade" else "✨", 4, true))
 		if n >= 2 or perfect:
 			board_view.shake((2 + n * 2) * 1.8)
-		# 3 и больше линий за один ход — новый стиль блоков
+		# 3 и больше линий за один ход — блоки переходят на следующий стиль из открытых у игрока.
+		# Новые стили так не открываются: они приходят из сундуков, за уровни и за лигу.
 		if n >= 3:
 			gen.since = 0
-			# Обычные стили идут по порядку; редкий или призовой стиль игрок выбрал сам — его не меняем
-			var nxt := (skin_idx + 1) % BB.BASE_SKINS if skin_idx < BB.BASE_SKINS else skin_idx
-			later(0.65, func():
-				apply_skin(nxt)
-				board_view.flash()
-				Audio.sfx("skin")
-				float_text(tr("Новый стиль!"), "%s · %d/%d" % [tr(BB.SKINS[nxt][1]), Save.got().size(), BB.SKINS.size()], 3, true))
+			var nxt := next_owned_skin()
+			if nxt != skin_idx:
+				later(0.65, func():
+					apply_skin(nxt)
+					board_view.flash()
+					Audio.sfx("skin")
+					float_text(tr("Смена стиля!"), tr(BB.SKINS[nxt][1]), 3, true))
 	else:
 		Audio.buzz(10)
 	score += gained

@@ -7,7 +7,7 @@ const N := 8
 const GAME_NAME := "Block Boom"
 ## Номер сборки: как version/code в export_presets.cfg и code в site/version.json.
 ## Сервер сообщает последнюю — если она больше, в меню появляется «Есть обновление».
-const BUILD := 13
+const BUILD := 14
 const DOWNLOAD_URL := "https://kyrbo.com/blockboom/"
 const COLORS := [
 	Color("ff5d5d"), Color("ffa93b"), Color("ffd84d"), Color("4fd67a"),
@@ -278,6 +278,9 @@ const FRAMES := [["none", "Без рамки", 1], ["bronze", "Бронзова�
 	["gold", "Золотая", 20], ["rainbow", "Радужная", 30]]
 ## [с какого уровня, звание]
 const TITLES := [[1, "Новичок"], [5, "Игрок"], [10, "Мастер"], [20, "Эксперт"], [30, "Легенда"]]
+## На этих уровнях дают новый стиль блоков (случайный из обычных, ещё не открытых) —
+## чтобы у новичка быстро появилось несколько стилей, между которыми меняются блоки
+const LEVEL_SKINS := [2, 3, 5, 7, 9, 11, 14, 17]
 ## На этих уровнях кроме обычного ключа дают целый сундук
 const LEVEL_CHESTS := [4, 8, 12, 16, 20, 25, 30, 40, 50]
 
@@ -302,6 +305,8 @@ static func level_rewards(lvl: int) -> Array:
 	for a in AVATARS:
 		if a[1] == lvl and lvl > 1:
 			out.append([a[0], "аватар %s", a[0]])
+	if LEVEL_SKINS.has(lvl):
+		out.append(["🎨", "стиль блоков", ""])
 	if LEVEL_CHESTS.has(lvl):
 		out.append(["🎁", "сундук", ""])
 	return out

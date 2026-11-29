@@ -460,7 +460,7 @@ func _run() -> void:
 	var rares := 0
 	for k in 400:
 		Save.set_v("chest_dry", 0)
-		Save.set_v("skins", ["classic"])
+		Save.set_v("got", ["classic"])
 		Save.set_v("themes", ["night"])
 		Save.set_v("boards", ["navy"])
 		Save.set_v("effects", ["confetti"])
@@ -469,7 +469,7 @@ func _run() -> void:
 			rares += 1
 	check(rares > 25 and rares < 110, "chest: rare chance is about 15%% (%d of 400)" % rares)
 	# Призы сезона: стиль за лигу, призы за место
-	Save.set_v("skins", ["classic"])
+	Save.set_v("got", ["classic"])
 	check(BB.prize_for_league(1000, Save.got()) == "", "prize: Bronze gets no prize style")
 	var pz := BB.prize_for_league(1150, Save.got())
 	check(pz != "" and BB.skin_kind(BB.skin_index(pz)) == "gold", "prize: Gold league gets a Gold style (%s)" % pz)
@@ -531,7 +531,7 @@ func _run() -> void:
 	var all_ids := []
 	for sk in BB.SKINS:
 		all_ids.append(sk[0])
-	Save.set_v("skins", all_ids)
+	Save.set_v("got", all_ids)
 	main.open_collection()
 	await wait(0.6)
 	var draws0: int = Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
@@ -565,6 +565,33 @@ func _run() -> void:
 	await wait(0.5)
 	check(main.place_l.text.contains("~12 400"), "ladder: place on the Online Battle page (%s)" % main.place_l.text)
 	await shot("44_lobby_place")
+	main.show_screen("menu")
+
+	# Смена стиля: только среди открытых, новые стили сами не открываются
+	Save.set_v("got", ["classic"])
+	Save.skin = 0
+	Save.skin_shuffle = true
+	g.start_game("classic")
+	await wait(0.3)
+	check(g.next_owned_skin() == 0, "styles: one owned style — nothing to switch to")
+	g.apply_skin(0)
+	check(Save.got() == ["classic"], "styles: playing does not unlock styles any more")
+	Save.set_v("got", ["classic", "neon", "champion"])
+	check(g.next_owned_skin() == BB.skin_index("neon"), "styles: next owned style after Classic is Neon")
+	g.apply_skin(BB.skin_index("neon"))
+	check(g.next_owned_skin() == BB.skin_index("champion"), "styles: then the prize style the player owns")
+	g.apply_skin(BB.skin_index("champion"))
+	check(g.next_owned_skin() == 0, "styles: and back to the first one")
+	Save.skin_shuffle = false
+	check(g.next_owned_skin() == g.skin_idx, "styles: switching can be turned off")
+	Save.skin_shuffle = true
+	g.leave_game()
+	Save.set_v("got", ["classic"])
+	Save.set_v("xp", 0)
+	Save.set_v("lvl_claimed", 1)
+	Missions.add_xp(Missions.xp_need(1) + Missions.xp_need(2))
+	check(Save.got().size() == 3 and Missions.last_skins.size() == 2, "styles: levels 2 and 3 each give a new style (%s)" % str(Save.got()))
+	Save.skin = 0
 	main.show_screen("menu")
 
 	# Лучшие игроки (без сервера — сообщение о связи)
