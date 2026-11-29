@@ -227,6 +227,7 @@ function rollSeason(p) {
 // Рейтинг: победа +10, поражение −10. Победил соперника с рейтингом выше — +12, а он теряет только 8.
 // Ничья рейтинг не меняет.
 const WIN_PTS = 10, UPSET_WIN = 12, UPSET_LOSS = 8;
+const RATING_FLOOR = 950;   // ниже рейтинг не опускается ни у игроков, ни у ботов
 function points(winnerRating, loserRating) {
   return winnerRating < loserRating ? [UPSET_WIN, -UPSET_LOSS] : [WIN_PTS, -WIN_PTS];
 }
@@ -238,7 +239,10 @@ function settle(p, won, oppRating, score) {
   let d = 0;
   if (won === true) { d = points(p.rating, oppRating)[0]; p.wins++; p.lossStreak = 0; p.pityAt = 2 + (Math.random() < 0.5 ? 1 : 0); }
   else if (won === false) { d = points(oppRating, p.rating)[1]; p.lossStreak = (p.lossStreak || 0) + 1; }
-  p.rating = Math.max(0, p.rating + d);
+  // Пол рейтинга: в ответе игроку — то, на сколько рейтинг изменился на самом деле
+  const was = p.rating;
+  p.rating = d < 0 ? Math.max(Math.min(was, RATING_FLOOR), was + d) : was + d;
+  d = p.rating - was;
   // Средний счёт игрока в боях — по нему подбирается сила бота-соперника
   if (score > 0) p.avg = p.avg ? Math.round(p.avg * 0.7 + score * 0.3) : score;
   saveDb();
@@ -531,7 +535,7 @@ function botDuel(i, j) {
   const [w, l] = Math.random() < pa ? [a, b] : [b, a];
   const [dw, dl] = points(w.r, l.r);
   w.r += dw; w.w++; w.g++;
-  l.r = Math.max(0, l.r + dl); l.g++;
+  l.r = Math.max(Math.min(l.r, RATING_FLOOR), l.r + dl); l.g++;
 }
 // Один круг: каждый бот с вероятностью по своей активности играет с ботом близкого рейтинга
 function botRound() {
@@ -679,7 +683,7 @@ function finishBot(room, left = false) {
   const bt = room.bot.idx !== undefined && db.bots[room.bot.idx];
   if (bt) {
     bt.g++;
-    if (won === true) bt.r = Math.max(0, bt.r + points(before, bt.r)[1]);
+    if (won === true) bt.r = Math.max(Math.min(bt.r, RATING_FLOOR), bt.r + points(before, bt.r)[1]);
     else if (won === false) { bt.r += points(bt.r, before)[0]; bt.w++; }
     saveDb();
   }
