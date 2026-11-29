@@ -554,9 +554,12 @@ func _run() -> void:
 	check(main.place_text(12400, 15000).contains("~12 400") and main.place_text(12400, 15000).contains("15 000"), "ladder: approximate place outside (%s)" % main.place_text(12400, 15000))
 	var fake_top := []
 	for k in 100:
-		fake_top.append({"name": "Player%d" % k, "rating": 1400 - k * 3, "games": 9, "you": k == 41, "av": {"a": k % 13, "f": ["none", "bronze", "silver", "gold", "rainbow"][k % 5], "l": 1 + k % 30}})
+		fake_top.append({"name": ["Артём", "Малика", "ruslan4ik", "Vadim1993", "egor_ka", "MrBoom", "serega_nn", "Нодир"][k % 8] if k < 8 else "Player%d" % k, "rating": 1400 - k * 5, "games": 9, "you": k == 5, "move": [0, 2, -1, 0, 5, 0, -3, 1][k % 8], "av": {"a": k % 13, "f": ["none", "bronze", "silver", "gold", "rainbow"][k % 5], "l": 1 + k % 30}})
 	main.show_screen("top")
-	main._show_top({"top": fake_top, "rank": 42, "total": 100})
+	Save.rating = 1002
+	main._show_league()
+	check(main.top_league.text.contains("1002") and main.top_league_next.text.contains("48"), "league: shown on the top screen with points to the next one (%s / %s)" % [main.top_league.text, main.top_league_next.text])
+	main._show_top({"top": fake_top, "rank": 6, "total": 100})
 	await wait(0.8)
 	check(main.top_list.get_child_count() == 100, "ladder: 100 rows are shown (%d)" % main.top_list.get_child_count())
 	await shot("43_top100")
@@ -592,6 +595,20 @@ func _run() -> void:
 	Missions.add_xp(Missions.xp_need(1) + Missions.xp_need(2))
 	check(Save.got().size() == 3 and Missions.last_skins.size() == 2, "styles: levels 2 and 3 each give a new style (%s)" % str(Save.got()))
 	Save.skin = 0
+	main.show_screen("menu")
+
+	# Прокрутка: панели и карточки не перехватывают касание, поэтому список листается пальцем по строкам
+	main.show_screen("top")
+	main._show_top({"top": fake_top, "rank": 42, "total": 100})
+	await wait(0.8)
+	var blocking := []
+	var stack: Array = [main.top_scroll, main.screens["collection"], main.screens["profile"]]
+	while not stack.is_empty():
+		var nd: Node = stack.pop_back()
+		if nd is Control and nd.mouse_filter == Control.MOUSE_FILTER_STOP and not (nd is BaseButton or nd is LineEdit or nd is ScrollContainer or nd is ScrollBar):
+			blocking.append(nd.get_class())
+		stack.append_array(nd.get_children())
+	check(blocking.is_empty(), "scroll: nothing inside the lists swallows touches (%s)" % str(blocking))
 	main.show_screen("menu")
 
 	# Лучшие игроки (без сервера — сообщение о связи)

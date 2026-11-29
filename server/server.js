@@ -571,7 +571,13 @@ function buildLadder() {
   const bots = ladderBots();
   // В таблице — игроки и боты, сыгравшие в этом сезоне
   const all = real.concat(bots.filter(e => e.games > 0)).sort((x, y) => y.rating - x.rating || y.games - x.games);
-  ladder = { at: now, top: all.slice(0, LADDER_SIZE), ratings: all.map(x => x.rating), bots, total: all.length };
+  // Движение с прошлого пересчёта: на сколько мест участник поднялся или опустился.
+  // По нему игра рисует стрелки в таблице — видно, что рейтинг живёт.
+  const key = e => (e.id ? 'p' + e.id : 'b' + e.idx);
+  const was = ladder ? ladder.places : null;
+  const places = {};
+  all.forEach((e, i) => { places[key(e)] = i + 1; e.move = was && was[key(e)] ? was[key(e)] - (i + 1) : 0; });
+  ladder = { at: now, top: all.slice(0, LADDER_SIZE), ratings: all.map(x => x.rating), bots, total: all.length, places };
   return ladder;
 }
 const getLadder = () => (ladder && Date.now() - ladder.at < LADDER_TTL ? ladder : buildLadder());
@@ -848,7 +854,7 @@ wss.on('connection', (ws, req) => {
         const L = getLadder();
         send(ws, {
           t: 'topList', ...placeOf(db.players[m.id]), at: L.at, next: Math.max(0, Math.round((L.at + LADDER_TTL - Date.now()) / 1000)),
-          top: L.top.map(e => ({ name: e.name, rating: e.rating, games: e.games, you: !!e.id && e.id === m.id, av: e.av })),
+          top: L.top.map(e => ({ name: e.name, rating: e.rating, games: e.games, you: !!e.id && e.id === m.id, av: e.av, move: e.move || 0 })),
         });
         break;
       }
