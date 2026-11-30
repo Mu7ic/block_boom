@@ -292,15 +292,17 @@ static func _skin(ci: CanvasItem, R: Rect2, s: float, rad: float, col: Color, sk
 				clip_poly(ci, core, R, Color(1, 1, 1, 0.6))
 			ci.draw_rect(R, fc(Color(1, 1, 1, 0.8)), false, maxf(1.0, s / 48.0))
 		"gold":
-			var p := ph(t, 4.0, i * 0.25)
-			var fx := 1.0
-			if p > 0.75:
-				fx = cos(TAU * smoothstep(0.0, 1.0, (p - 0.75) / 0.25))
-			_tf(Vector2.ZERO, 0.0, Vector2(fx, 1.0))
+			# Блок всегда остаётся квадратом. Раньше он «переворачивался монетой» и на миг сжимался
+			# в полоску — на поле в этот момент было не понять, занята ли клетка.
 			vgrad(ci, R, [[0.0, Color("fff3b0")], [0.35, Color("f5c518")], [0.72, Color("b8860b")], [1.0, Color("ffe680")]])
 			ci.draw_arc(Vector2.ZERO, s * 0.22, 0, TAU, 28, fc(Color(0.47, 0.31, 0, 0.35)), maxf(s * 0.03, 1.0), s >= 40.0)
 			ci.draw_rect(Rect2(-h, -h, s, s * 0.042), fc(Color(1, 1, 1, 0.7)))
 			ci.draw_rect(Rect2(-h, h - s * 0.0625, s, s * 0.0625), fc(Color(0.47, 0.31, 0, 0.5)))
+			# Блик пробегает по золоту раз в четыре секунды
+			var p := ph(t, 4.0, i * 0.25)
+			if p > 0.7:
+				var x := -h + s * ((p - 0.7) / 0.3 * 1.6 - 0.3)
+				clip_poly(ci, PackedVector2Array([Vector2(x, -h), Vector2(x + s * 0.18, -h), Vector2(x + s * 0.02, h), Vector2(x - s * 0.16, h)]), R, Color(1, 1, 1, 0.45))
 		"pixel":
 			ci.draw_rect(R, fc(col))
 			var q := s * 0.25
