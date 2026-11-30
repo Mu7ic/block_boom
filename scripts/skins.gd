@@ -176,11 +176,13 @@ static func block(ci: CanvasItem, pos: Vector2, s: float, col: Color, skin: int,
 	var h := s * 0.5
 	var R := Rect2(-h, -h, s, s)
 	var rad := s * radius
-	_tf(Vector2.ZERO)
-	if stone or skin <= 0:
-		bevel(ci, R, col, rad, s)
-	else:
-		_skin(ci, R, s, rad, col, skin, t, i)
+	# Блок стиля — из готовой картинки, если она подготовлена (см. SkinAtlas): это в разы быстрее
+	if not (skin > 0 and not stone and SkinAtlas.draw(ci, pos, s, col, skin, t, i, scale)):
+		_tf(Vector2.ZERO)
+		if stone or skin <= 0:
+			bevel(ci, R, col, rad, s)
+		else:
+			_skin(ci, R, s, rad, col, skin, t, i)
 	if fruit != "" and font:
 		_tf(Vector2.ZERO)
 		var fs := int(s * 0.58)

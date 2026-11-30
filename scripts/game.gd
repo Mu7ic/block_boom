@@ -712,6 +712,11 @@ func apply_skin(i: int, remember := true) -> void:
 	fx.ghost_skin = i
 	if remember:
 		Save.skin = i
+	# Картинки блоков: для этого стиля и заранее — для следующего, на который блоки сменятся после 3 линий
+	SkinAtlas.request(i)
+	var nxt := next_owned_skin()
+	if nxt != i:
+		SkinAtlas.request(nxt)
 
 
 ## Следующий открытый стиль по порядку коллекции. Тот же, если смена выключена или стиль всего один.
@@ -1248,6 +1253,7 @@ func _bot_check_stuck() -> void:
 
 
 func _set_bot_skin(i: int) -> void:
+	SkinAtlas.request(i)
 	bot_board.skin = i
 	bot_tray.skin = i
 

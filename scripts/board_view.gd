@@ -22,6 +22,8 @@ var _dead_t0 := -1.0
 var _flash_t0 := -10.0
 var _shake_t0 := -10.0
 var _shake_pow := 0.0
+static var draw_usec := 0     ## время рисования поля, мкс (для замера скорости стилей)
+static var draws := 0
 
 
 func _init() -> void:
@@ -112,6 +114,13 @@ func _shake_offset(t: float) -> Vector2:
 
 
 func _draw() -> void:
+	var u0 := Time.get_ticks_usec()
+	_paint()
+	draw_usec += Time.get_ticks_usec() - u0
+	draws += 1
+
+
+func _paint() -> void:
 	var t := now()
 	var off := _shake_offset(t)
 	var bs := board_size()

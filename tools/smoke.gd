@@ -718,6 +718,38 @@ func _run() -> void:
 	check(not main.invite_root.visible, "friends: declining closes the prompt")
 	main.show_screen("menu")
 
+	# Готовые картинки блоков: стиль подготавливается за доли секунды и рисуется из картинки
+	Save.set_v("got", ["classic", "galaxy", "dice"])
+	g.start_game("classic")
+	g.apply_skin(BB.skin_index("galaxy"), false)
+	for i in 64:
+		g.board[i] = {"c": BB.COLORS[i % BB.COLORS.size()], "f": ""} if (i * 7) % 10 < 7 else null
+	g.render_board()
+	await shot("51_galaxy_direct")
+	await wait(1.2)
+	check(SkinAtlas.is_ready(BB.skin_index("galaxy")), "atlas: block pictures for the current style are ready within a second")
+	check(SkinAtlas.is_ready(BB.skin_index("dice")), "atlas: the next owned style is prepared ahead")
+	BoardView.draw_usec = 0
+	BoardView.draws = 0
+	for k in 30:
+		await get_tree().process_frame
+	print("PERF board draw with atlas: %.2f ms" % (BoardView.draw_usec / 1000.0 / maxi(1, BoardView.draws)))
+	await shot("52_galaxy_atlas")
+	g.apply_skin(BB.skin_index("dice"), false)
+	await wait(0.3)
+	await shot("53_dice_atlas")
+	SkinAtlas.enabled = false
+	BoardView.draw_usec = 0
+	BoardView.draws = 0
+	g.apply_skin(BB.skin_index("galaxy"), false)
+	for k in 30:
+		await get_tree().process_frame
+	print("PERF board draw without atlas: %.2f ms" % (BoardView.draw_usec / 1000.0 / maxi(1, BoardView.draws)))
+	SkinAtlas.enabled = true
+	g.leave_game()
+	Save.skin = 0
+	main.show_screen("menu")
+
 	# Лучшие игроки (без сервера — сообщение о связи)
 	main.open_top()
 	await wait(13.0)   # подключение до 6 с + ответ до 5 с

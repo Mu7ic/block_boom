@@ -209,6 +209,32 @@ func set_bg(cols: Array) -> void:
 var _fps_t := 0.0
 
 
+## Замер скорости стилей на устройстве. Отладочная сборка, файл user://bench.txt:
+## поле заполняется блоками, каждый стиль рисуется 90 кадров, в журнал идёт FPS и время рисования поля.
+func bench_skins() -> void:
+	game.start_game("classic")
+	await get_tree().create_timer(1.0).timeout
+	for i in 64:
+		game.board[i] = {"c": BB.COLORS[i % BB.COLORS.size()], "f": ""} if (i * 7) % 10 < 7 else null
+	game.render_board()
+	for s in BB.SKINS.size():
+		game.apply_skin(s, false)
+		for k in 45:   # даём время подготовить картинку блоков
+			await get_tree().process_frame
+		BoardView.draw_usec = 0
+		BoardView.draws = 0
+		var t0 := Time.get_ticks_usec()
+		for k in 90:
+			await get_tree().process_frame
+		var sec := (Time.get_ticks_usec() - t0) / 1000000.0
+		print("BENCH %-9s atlas=%s fps=%3d  board=%5.2f ms/draw  draws/s=%3d  board load=%2d%%" % [BB.SKINS[s][0], "yes" if SkinAtlas.is_ready(s) else "no ", roundi(90.0 / sec),
+			BoardView.draw_usec / 1000.0 / maxi(1, BoardView.draws), roundi(BoardView.draws / sec), roundi(BoardView.draw_usec / 10000.0 / sec)])
+	print("BENCH done")
+	game.apply_skin(Save.skin, false)
+	game.leave_game()
+	show_screen("menu")
+
+
 func _process(dt: float) -> void:
 	# Отладочная сборка печатает FPS страницы стилей — так его видно в журнале телефона
 	if current != "collection" or not OS.is_debug_build():
@@ -224,6 +250,8 @@ func _process(dt: float) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED:
 		queue_redraw()
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		SkinAtlas.rebuild_all()   # после возврата из фона готовые картинки блоков могли пропасть
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_go_back()
 
@@ -329,6 +357,9 @@ func _build_splash() -> void:
 		Audio.sfx("boom")
 		Audio.buzz(40)
 		show_screen("menu")
+		if OS.is_debug_build() and FileAccess.file_exists("user://bench.txt"):
+			bench_skins()
+			return
 		track("open")
 		get_tree().create_timer(1.5).timeout.connect(sync_collection)   # страница стилей готовится заранее
 		# При запуске тихо отправляем результат вызова дня, сыгранного без сети
