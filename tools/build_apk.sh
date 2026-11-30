@@ -4,6 +4,8 @@
 #   tools/build_apk.sh          — выпуск для игроков: build/BlockBoom.apk (современные телефоны, arm64)
 #                                 и build/BlockBoom-32bit.apk (старые 32-битные)
 #   tools/build_apk.sh debug    — отладочная сборка тем же ключом (нужна, чтобы достать сохранение по кабелю)
+#   tools/build_apk.sh aab      — сборка для Google Play: build/BlockBoom.aab (собирается через Gradle,
+#                                 первый раз долго: шаблон ставится в android/, Gradle качает зависимости)
 # Нужны: Godot (GODOT), Android build-tools (zipalign, apksigner), JDK из настроек редактора Godot, python.
 # Ключ подписи — в папке вне проекта (BB_KEYS, по умолчанию D:/Games/BlockBoom-release-key):
 #   blockboom-release.keystore (алиас blockboom) и password.txt. Пароль на экран не выводится.
@@ -33,6 +35,29 @@ export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$KS_PASS"
 SPLASH_COLOR=2b2a67          # фон заставки = boot_splash/bg_color в project.godot
 TMP=build/tmp
 mkdir -p "$TMP"
+
+if [ "$MODE" = aab ]; then
+  # Google Play принимает только AAB, а его Godot собирает через Gradle из шаблона в android/build
+  export GRADLE_OPTS="-Dorg.gradle.daemon=false"      # без фонового процесса Gradle: иначе скрипт не завершается
+  INSTALL=""
+  [ -d android/build ] || INSTALL="--install-android-build-template"
+  if [ -n "$INSTALL" ]; then
+    echo "0/2 шаблон сборки Android"
+    "$GODOT" --headless --path . $INSTALL --export-release "Android AAB" "$TMP/none.aab" >/dev/null 2>&1 || true
+  fi
+  mkdir -p android/build/res/values-v31
+  cp tools/android_splash_v31.xml android/build/res/values-v31/themes.xml      # цвет системной заставки
+  echo "1/2 экспорт (aab)"
+  rm -f build/BlockBoom.aab
+  "$GODOT" --headless --path . --export-release "Android AAB" build/BlockBoom.aab 2>&1 | grep -iE "error|FAILED|\[ DONE \].*export" || true
+  [ -s build/BlockBoom.aab ] || { echo "экспорт не удался"; exit 1; }
+  echo "2/2 проверка подписи"
+  "$JAVA_HOME/bin/jarsigner" -verify build/BlockBoom.aab | grep -q "jar verified" || { echo "подпись не прошла проверку"; exit 1; }
+  "$JAVA_HOME/bin/keytool" -printcert -jarfile build/BlockBoom.aab | grep -m1 "SHA256"
+  rm -f "$TMP/none.aab"; rmdir "$TMP" 2>/dev/null || true
+  ls -la build/BlockBoom.aab
+  exit 0
+fi
 
 echo "1/2 экспорт ($MODE)"
 "$GODOT" --headless --path . "--export-$MODE" "Android" "$TMP/raw.apk" 2>&1 | grep -iE "error|\[ DONE \].*export" || true

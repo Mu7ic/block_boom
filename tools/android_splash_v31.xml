@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Копируется в android/build/res/values-v31/themes.xml скриптом tools/build_apk.sh (сборка AAB).
+     Шаблон Godot указывает фоном системной заставки картинку @mipmap/icon_background, а Android 12+
+     ждёт цвет — и на светлой теме телефона показывает белое окно со значком. Здесь тот же стиль,
+     но с цветом (= boot_splash/bg_color в project.godot). values/themes.xml Godot переписывает
+     при каждом экспорте, поэтому правка лежит в отдельном файле для Android 12+. -->
+<resources>
+	<style name="GodotAppSplashTheme" parent="Theme.SplashScreen">
+		<item name="android:windowSplashScreenBackground">#2b2a67</item>
+		<item name="windowSplashScreenBackground">#2b2a67</item>
+		<item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+		<item name="postSplashScreenTheme">@style/GodotAppMainTheme</item>
+		<item name="android:windowIsTranslucent">false</item>
+	</style>
+</resources>
