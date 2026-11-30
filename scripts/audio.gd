@@ -75,7 +75,8 @@ func buzz(p) -> void:
 			ms += int(p[i])
 	else:
 		ms = int(p)
-	Input.vibrate_handheld(ms)
+	# Толчок короче 30 мс многие телефоны не отрабатывают вовсе, а на слабой силе он не ощущается
+	Input.vibrate_handheld(clampi(ms, 30, 400), 0.9)
 
 
 # ---------- Эффекты ----------

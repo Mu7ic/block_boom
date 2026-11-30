@@ -647,6 +647,53 @@ function placeOf(p) {
   return { rank: Math.max(LADDER_SIZE + 1, lo + 1), total: Math.max(L.total, lo + 1) };
 }
 
+// ---------- Друзья ----------
+// Игрок добавляет друга по нику (без подтверждения, как подписка). В списке видно рейтинг, лигу,
+// аватар и кто сейчас в сети; друга в сети можно вызвать на бой — это комната без рейтинга.
+// Боты — такие же участники: их тоже можно добавить и вызвать, иначе по списку друзей было бы видно,
+// кто в таблице настоящий.
+// p.friends = ['p<id>', 'b<номер бота>', …]
+const FRIENDS_MAX = 50;
+const online = new Map();            // id игрока → его соединение
+function goOnline(ws, id) { if (validId(id) && db.players[id]) { ws.pid = id; online.set(id, ws); } }
+function goOffline(ws) { if (ws.pid && online.get(ws.pid) === ws) online.delete(ws.pid); }
+// Бот «в сети» кусками по 20 минут; активные боты бывают в сети чаще
+const botOnline = i => prng(i * 131 + Math.floor(Date.now() / 1200000))() < 0.2 + botStatic(i).act / 110;
+function friendKey(name) {           // ник → ключ друга или ''
+  const o = takenNames.get(nameKey(name));
+  if (!o) return '';
+  if (o !== 'bot') return 'p' + o;
+  const i = BOT_NAMES.findIndex(n => nameKey(n) === nameKey(name));
+  return i >= 0 && i < botCount() ? 'b' + i : '';
+}
+function friendRow(key) {
+  if (key[0] === 'b') {
+    const i = Number(key.slice(1));
+    if (!(i >= 0 && i < botCount())) return null;
+    ensureBots();
+    return { name: botStatic(i).name, rating: db.bots[i].r, av: botStatic(i).av, online: botOnline(i) };
+  }
+  const q = db.players[key.slice(1)];
+  if (!q) return null;
+  const busy = online.has(key.slice(1)) && !!online.get(key.slice(1)).room;
+  return { name: q.name, rating: q.season === seasonId() ? q.rating : START_RATING, av: q.av || undefined, online: online.has(key.slice(1)), busy: busy || undefined };
+}
+function friendsReply(p, err) {
+  p.friends = (p.friends || []).filter(k => friendRow(k));
+  const list = p.friends.map(friendRow).sort((x, y) => y.rating - x.rating);
+  return { t: 'friends', list, me: { name: p.name, rating: p.rating, av: p.av || undefined }, err: err || undefined };
+}
+// Комната для вызова друга: как «создать комнату», без рейтинга
+function inviteRoom(ws) {
+  leave(ws);
+  const code = newCode();
+  const r = { code, players: [ws], state: 'waiting', invite: true };
+  r.waitTimer = setTimeout(() => { if (r.state === 'waiting') { send(ws, { t: 'inviteNo', why: 'noAnswer' }); leave(ws); } }, 45000);
+  rooms.set(code, r);
+  ws.room = r;
+  return r;
+}
+
 // ---------- Бот-соперник в быстром бою ----------
 // Если за BOT_AFTER_MS живой соперник не нашёлся, игрок получает бой с ботом, который выглядит как игрок:
 // имя из списка, свой стиль блоков, смайлики, реванш. Новичку после серии поражений бот достаётся
@@ -724,12 +771,12 @@ function startBotRound(room) {
   if (bot.idx !== undefined) bot.rating = db.bots[bot.idx].r;   // рейтинг бота на начало этого боя
   bot.target = Math.max(600, Math.round((p.avg || BOT_START_AVG) * k / 10) * 10);
   room.state = 'playing';
-  room.rated = true;
+  room.rated = !room.friendly;          // вызов бота из списка друзей — без рейтинга
   room.check = new Map([[ws, { score: 0, claimed: 0, combo: 0, miss: 0, cnt: 0, at: Date.now(), tok: MOVE_BURST, bad: 0 }]]);
   room.scores = new Map([[ws, 0]]);
   room.ready = new Set();
   room.endAt = Date.now() + COUNTDOWN + DURATION;
-  send(ws, { t: 'start', countdown: COUNTDOWN, duration: DURATION, opponent: bot.name, ranked: true, why: '', opp: bot.av,
+  send(ws, { t: 'start', countdown: COUNTDOWN, duration: DURATION, opponent: bot.name, ranked: room.rated, why: '', opp: bot.av,
     sim: { target: bot.target, skin: bot.skin, ...(process.env.BB_DEBUG ? { pity: !!bot.pity } : {}) } });
   room.endTimer = setTimeout(() => finishBot(room), COUNTDOWN + DURATION + GRACE);
   // Иногда бот присылает смайлик посреди боя
@@ -744,6 +791,13 @@ function finishBot(room, left = false) {
   if (!p) return;
   const sa = room.scores.get(ws) || 0, sb = room.bot.target;
   const won = left ? false : sa > sb ? true : sa < sb ? false : null;
+  if (!room.rated) {                    // товарищеский бой: рейтинг не меняется ни у кого
+    if (!left) {
+      send(ws, { t: 'end', you: sa, them: sb });
+      room.botLeave = setTimeout(() => { if (room.state === 'ended') send(ws, { t: 'oppLeft' }); }, rnd(6000, 14000));
+    }
+    return;
+  }
   const before = p.rating;
   const delta = settle(p, won, room.bot.rating, left ? 0 : sa);
   // Бот — такой же участник рейтинга: победа и поражение меняют и его очки
@@ -866,6 +920,7 @@ wss.on('connection', (ws, req) => {
         const p = profile(m.id, m.name ? cleanName(m.name) : undefined, ws.ip);
         if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
         ws.pid = m.id;
+        goOnline(ws, m.id);
         ws.av = cleanAv(m.av);
         if (ws.av) { p.av = ws.av; saveDb(); }
         send(ws, publicProfile(p));
@@ -876,6 +931,7 @@ wss.on('connection', (ws, req) => {
         if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
         leave(ws);
         ws.pid = m.id;
+        goOnline(ws, m.id);
         ws.name = p.name;
         ws.av = cleanAv(m.av);
         if (ws.av) p.av = ws.av;
@@ -962,9 +1018,74 @@ wss.on('connection', (ws, req) => {
         send(other(room, ws), { ...m, t: 'opp', score });
         break;
       }
+      case 'friends':
+      case 'friendAdd':
+      case 'friendDel': {
+        const p = profile(m.id, undefined, ws.ip);
+        if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
+        goOnline(ws, m.id);
+        let err = '';
+        if (m.t !== 'friends') {
+          const key = friendKey(cleanName(m.name));
+          p.friends = p.friends || [];
+          if (m.t === 'friendDel') p.friends = p.friends.filter(k => k !== key);
+          else if (!key) err = 'notFound';
+          else if (key === 'p' + m.id) err = 'self';
+          else if (p.friends.includes(key)) err = 'already';
+          else if (p.friends.length >= FRIENDS_MAX) err = 'full';
+          else p.friends.push(key);
+          saveDb();
+        }
+        send(ws, friendsReply(p, err));
+        break;
+      }
+      case 'invite': {
+        // Вызвать друга на бой: друг получает приглашение, бой идёт в комнате без рейтинга
+        const p = db.players[ws.pid];
+        if (!p || Date.now() - (ws.inviteAt || 0) < 2500) return;
+        ws.inviteAt = Date.now();
+        const key = friendKey(cleanName(m.name));
+        if (!key || !(p.friends || []).includes(key)) return send(ws, { t: 'inviteNo', why: 'notFriend' });
+        ws.name = p.name;
+        ws.av = cleanAv(m.av) || ws.av;
+        if (key[0] === 'b') {
+          const i = Number(key.slice(1));
+          if (!botOnline(i)) return send(ws, { t: 'inviteNo', why: 'offline' });
+          const r = inviteRoom(ws);
+          send(ws, { t: 'created', code: r.code, invite: botStatic(i).name });
+          // Бот отвечает как человек: подумает пару секунд, чаще соглашается
+          setTimeout(() => {
+            if (ws.room !== r || r.state !== 'waiting') return;
+            if (Math.random() < 0.75) {
+              clearTimeout(r.waitTimer);
+              r.ranked = true; r.friendly = true;
+              r.bot = { idx: i, name: botStatic(i).name, rating: db.bots[i].r, av: botStatic(i).av, skill: botStatic(i).skill, skin: Math.floor(Math.random() * 20) };
+              startBotRound(r);
+            } else { send(ws, { t: 'inviteNo', why: 'declined' }); leave(ws); }
+          }, rnd(2000, 4500));
+          break;
+        }
+        const tws = online.get(key.slice(1));
+        if (!tws) return send(ws, { t: 'inviteNo', why: 'offline' });
+        if (tws.room) return send(ws, { t: 'inviteNo', why: 'busy' });
+        const r = inviteRoom(ws);
+        send(ws, { t: 'created', code: r.code, invite: db.players[key.slice(1)].name });
+        send(tws, { t: 'invited', from: p.name, code: r.code, av: ws.av || undefined });
+        break;
+      }
+      case 'inviteNo': {
+        // Друг отказался от вызова (или занят) — сообщаем пригласившему и закрываем комнату
+        const r = rooms.get(String(m.code || ''));
+        if (!r || !r.invite || r.state !== 'waiting' || !r.players[0]) return;
+        const host = r.players[0];
+        send(host, { t: 'inviteNo', why: m.why === 'busy' ? 'busy' : 'declined' });
+        leave(host);
+        break;
+      }
       case 'ev': {
         // Обезличенные события игры (запуск, сыгранная партия) — для статистики
         if (!validId(m.id) || !Array.isArray(m.list)) return;
+        goOnline(ws, m.id);
         m.ip = ws.ip;
         trackEvents(m);
         send(ws, { t: 'evAck', latest: LATEST.code });
@@ -1044,8 +1165,8 @@ wss.on('connection', (ws, req) => {
     }
   });
 
-  ws.on('close', () => leave(ws));
-  ws.on('error', () => leave(ws));
+  ws.on('close', () => { leave(ws); goOffline(ws); });
+  ws.on('error', () => { leave(ws); goOffline(ws); });
 });
 
 // Пинг раз в 25 с: держит соединение через прокси и выкидывает «мёртвые» сокеты

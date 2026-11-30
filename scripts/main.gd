@@ -33,6 +33,15 @@ var login_btn: Button
 var season_l: Label
 var week_l: Label
 var place_l: Label
+var fr_in: LineEdit             ## экран «Друзья»: поле ника
+var fr_status: Label
+var fr_list: VBoxContainer
+var fr_tok := 0
+var invite_root: Control        ## окно «тебя зовут в бой»
+var invite_text: Label
+var invite_av: Widgets.AvatarView
+var invite_code := ""
+var invite_wait := ""           ## ник друга, которого вызвали и ждём
 var top_scroll: ScrollContainer
 var top_note: Label
 var top_league: Label           ## «Твоя лига» на экране таблицы
@@ -143,6 +152,7 @@ func _ready() -> void:
 	_build_levels()
 	_build_collection()
 	_build_missions()
+	_build_friends()
 	_build_profile()
 	_build_backup()
 	_build_online()
@@ -1180,6 +1190,222 @@ func open_chest() -> void:
 	_update_chest()
 
 
+# ---------- Друзья ----------
+const INVITE_NO := {"offline": "Друг не в сети", "busy": "Друг сейчас в бою", "declined": "Друг отказался от боя",
+	"noAnswer": "Друг не ответил", "notFriend": "Сначала добавь его в друзья"}
+const FRIEND_ERR := {"notFound": "Игрока с таким ником нет", "self": "Это твой собственный ник",
+	"already": "Он уже у тебя в друзьях", "full": "Список друзей заполнен"}
+
+
+func _build_friends() -> void:
+	var s := _screen("friends")
+	var sc := ScrollContainer.new()
+	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	s.add_child(sc)
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 16)
+	sc.add_child(v)
+	var sp := Control.new()
+	sp.custom_minimum_size = Vector2(0, 100)
+	v.add_child(sp)
+	v.add_child(UI.label("Друзья 👥", 50, Color.WHITE, UI.F_BLACK))
+	v.add_child(UI.label("Добавь друга по нику и зови его в бой", 24, Color(1, 1, 1, 0.6), UI.F_REG))
+	var row := UI.hrow(v, 12)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	fr_in = LineEdit.new()
+	fr_in.placeholder_text = "Ник друга"
+	fr_in.max_length = 16
+	fr_in.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fr_in.custom_minimum_size = Vector2(380, 80)
+	fr_in.text_submitted.connect(func(_t: String): friend_request("friendAdd", fr_in.text))
+	row.add_child(fr_in)
+	var add := UI.button("Добавить", BB.C_YELLOW, BB.C_INK, 28, Vector2(220, 80))
+	add.pressed.connect(func(): friend_request("friendAdd", fr_in.text))
+	row.add_child(add)
+	fr_status = UI.label("", 24, Color(1, 1, 1, 0.75), UI.F_BOLD)
+	fr_status.custom_minimum_size = Vector2(0, 34)
+	v.add_child(fr_status)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UI.box(Color(0, 0, 0, 0.22), 30, Vector4(12, 14, 12, 14)))
+	panel.custom_minimum_size = Vector2(660, 0)
+	v.add_child(UI.centered(panel))
+	fr_list = VBoxContainer.new()
+	fr_list.add_theme_constant_override("separation", 6)
+	panel.add_child(fr_list)
+	var bottom := Control.new()
+	bottom.custom_minimum_size = Vector2(0, 80)
+	v.add_child(bottom)
+	_back_button(s, open_online)
+	# Окно вызова на бой — поверх любого экрана
+	invite_root = Control.new()
+	invite_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	invite_root.visible = false
+	invite_root.z_index = 26
+	add_child(invite_root)
+	invite_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	var dim := ColorRect.new()
+	dim.color = Color(0.04, 0.05, 0.12, 0.82)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	invite_root.add_child(dim)
+	var iv := UI.center_box(invite_root, 22)
+	invite_av = Widgets.AvatarView.new(150)
+	iv.add_child(UI.centered(invite_av))
+	invite_text = UI.label("", 40, Color.WHITE, UI.F_BLACK)
+	invite_text.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	invite_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	invite_text.custom_minimum_size = Vector2(600, 0)
+	iv.add_child(UI.centered(invite_text))
+	iv.add_child(UI.label("Бой с другом — без рейтинга", 24, Color(1, 1, 1, 0.6), UI.F_REG))
+	var ir := UI.hrow(iv, 20)
+	ir.alignment = BoxContainer.ALIGNMENT_CENTER
+	var no := UI.button("Отказаться", Color(1, 1, 1, 0.14), Color.WHITE, 30, Vector2(240, 88))
+	no.pressed.connect(func(): answer_invite(false))
+	ir.add_child(no)
+	var yes := UI.button("⚔ В бой!", BB.C_YELLOW, BB.C_INK, 32, Vector2(260, 88))
+	yes.pressed.connect(func(): answer_invite(true))
+	ir.add_child(yes)
+
+
+func open_friends() -> void:
+	show_screen("friends")
+	fr_status.text = ""
+	friend_request("friends", "")
+
+
+## Запрос к серверу: список друзей, добавить или убрать (ответ один и тот же — свежий список)
+func friend_request(kind: String, nick: String) -> void:
+	fr_tok += 1
+	var tok := fr_tok
+	var want := nick.strip_edges().substr(0, 16)
+	if kind == "friendAdd" and want == "":
+		return
+	fr_status.text = tr("Загружаем…")
+	var r: Dictionary = await Net.request(Save.server, {"t": kind, "id": Save.player_id, "name": want}, "friends", 5.0)
+	if tok != fr_tok or current != "friends":
+		return
+	if r.is_empty():
+		fr_status.text = tr("Нет связи с сервером")
+		return
+	var err := str(r.get("err", ""))
+	fr_status.text = tr(FRIEND_ERR.get(err, "")) if err != "" else ""
+	if kind == "friendAdd" and err == "":
+		fr_in.text = ""
+		Audio.sfx("record")
+	show_friends(r)
+
+
+## Список друзей по рейтингу вместе с собой — «таблица среди своих»
+func show_friends(r: Dictionary) -> void:
+	for ch in fr_list.get_children():
+		ch.queue_free()
+	var rows: Array = (r.get("list", []) as Array).duplicate() if r.get("list") is Array else []
+	var me = r.get("me")
+	if me is Dictionary:
+		var mine: Dictionary = me.duplicate()
+		mine.you = true
+		rows.append(mine)
+	rows.sort_custom(func(x, y): return int(x.get("rating", 0)) > int(y.get("rating", 0)))
+	if rows.size() <= 1:
+		fr_status.text = tr("Пока никого. Ник друга виден у него в онлайн-лобби") if fr_status.text == "" else fr_status.text
+	for k in rows.size():
+		var e: Dictionary = rows[k]
+		var you: bool = e.get("you", false)
+		var nick := str(e.get("name", "?"))
+		var plate := PanelContainer.new()
+		var sb := UI.box(Color(1, 1, 1, 0.05 if k % 2 == 0 else 0.0), 18, Vector4(10, 8, 10, 8))
+		if you:
+			sb.bg_color = Color(BB.C_GOLD, 0.16)
+			sb.border_color = BB.C_GOLD
+			sb.set_border_width_all(3)
+		plate.add_theme_stylebox_override("panel", sb)
+		fr_list.add_child(plate)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		plate.add_child(row)
+		var n := UI.label(str(k + 1), 24, Color(1, 1, 1, 0.6), UI.F_BLACK)
+		n.custom_minimum_size = Vector2(40, 0)
+		n.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		row.add_child(n)
+		var av: Dictionary = e.get("av", {}) if e.get("av") is Dictionary else {}
+		var avv := Widgets.AvatarView.new(52)
+		avv.set_avatar(int(av.get("a", 0)), str(av.get("f", "none")))
+		row.add_child(avv)
+		var info := VBoxContainer.new()
+		info.add_theme_constant_override("separation", -2)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(info)
+		var nm := UI.label(nick, 26, BB.C_GOLD if you else Color.WHITE, UI.F_BLACK, HORIZONTAL_ALIGNMENT_LEFT)
+		nm.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		nm.clip_text = true
+		info.add_child(nm)
+		var rt := int(e.get("rating", 0))
+		var on: bool = e.get("online", false)
+		var busy: bool = e.get("busy", false)
+		var state := tr("это ты") if you else (tr("в бою") if busy else (tr("в сети") if on else tr("не в сети")))
+		var st := UI.label("%s %d  ·  %s" % [BB.league(rt)[2], rt, state], 21, Color("7dffa0") if on and not you else Color(1, 1, 1, 0.55), UI.F_BOLD, HORIZONTAL_ALIGNMENT_LEFT)
+		st.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		info.add_child(st)
+		if you:
+			continue
+		var fight := UI.button("⚔", BB.C_YELLOW if on and not busy else Color(1, 1, 1, 0.1), BB.C_INK, 30, Vector2(84, 64))
+		fight.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		fight.disabled = not on or busy
+		fight.pressed.connect(func(): invite_friend(nick))
+		row.add_child(fight)
+		var del := UI.button("✕", Color(1, 1, 1, 0.08), Color(1, 1, 1, 0.6), 24, Vector2(60, 64))
+		del.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		del.pressed.connect(func(): friend_request("friendDel", nick))
+		row.add_child(del)
+
+
+## Вызвать друга: сервер создаёт комнату и зовёт его; дальше — обычное ожидание соперника
+func invite_friend(nick: String) -> void:
+	if not Net.is_open():
+		fr_status.text = tr("Нет связи с сервером")
+		return
+	Audio.sfx("click")
+	Net.send({"t": "invite", "name": nick, "av": Missions.av_info()})
+
+
+## Пришёл вызов от друга. В онлайн-бою отвечаем «занят», иначе показываем окно поверх экрана.
+func _on_invited(m: Dictionary) -> void:
+	var code := str(m.get("code", ""))
+	if code == "" or invite_root.visible or (current == "game" and game.mode == "online" and not game.duel.is_empty()):
+		Net.send({"t": "inviteNo", "code": code, "why": "busy"})
+		return
+	invite_code = code
+	var av: Dictionary = m.get("av", {}) if m.get("av") is Dictionary else {}
+	invite_av.set_avatar(int(av.get("a", 0)), str(av.get("f", "none")))
+	invite_text.text = tr("%s зовёт в бой ⚔") % str(m.get("from", "?")).substr(0, 16)
+	invite_root.visible = true
+	invite_root.modulate.a = 0.0
+	invite_root.create_tween().tween_property(invite_root, "modulate:a", 1.0, 0.2)
+	Audio.sfx("record")
+	Audio.buzz([40, 60, 40])
+	# Без ответа за 20 секунд — считаем отказом
+	get_tree().create_timer(20.0).timeout.connect(func():
+		if invite_root.visible and invite_code == code:
+			answer_invite(false))
+
+
+func answer_invite(yes: bool) -> void:
+	invite_root.visible = false
+	var code := invite_code
+	invite_code = ""
+	if code == "":
+		return
+	if not yes:
+		Net.send({"t": "inviteNo", "code": code, "why": "declined"})
+		return
+	if current == "game":
+		game.leave_game()
+	Net.send({"t": "join", "code": code, "name": Save.player_name, "id": Save.player_id, "av": Missions.av_info()})
+
+
 # ---------- Профиль: аватар, рамка, звание, награды за уровень ----------
 func _build_profile() -> void:
 	var s := _screen("profile")
@@ -1559,7 +1785,13 @@ func _build_online() -> void:
 	var top_btn := UI.button("🏆 Лучшие", Color(1, 1, 1, 0.12), Color.WHITE, 26, Vector2(0, 62))
 	_pad(top_btn, 28)
 	top_btn.pressed.connect(open_top)
-	lobby_main.add_child(UI.centered(top_btn))
+	var soc := UI.hrow(lobby_main, 14)
+	soc.alignment = BoxContainer.ALIGNMENT_CENTER
+	soc.add_child(top_btn)
+	var fr_btn := UI.button("👥 Друзья", Color(1, 1, 1, 0.12), Color.WHITE, 26, Vector2(0, 62))
+	_pad(fr_btn, 28)
+	fr_btn.pressed.connect(open_friends)
+	soc.add_child(fr_btn)
 	var create := UI.button("Создать комнату", Color(1, 1, 1, 0.16), Color.WHITE, 30, Vector2(470, 84))
 	create.pressed.connect(create_room)
 	lobby_main.add_child(UI.centered(create))
@@ -1650,7 +1882,7 @@ func _build_online() -> void:
 	tm.autostart = true
 	tm.timeout.connect(func():
 		dots[0] = (dots[0] + 1) % 4
-		wait_label.text = tr("Ждём соперника") + ".".repeat(dots[0])
+		wait_label.text = (tr("Ждём ответа: %s") % invite_wait if invite_wait != "" else tr("Ждём соперника")) + ".".repeat(dots[0])
 		search_l.text = tr("Ищем соперника") + ".".repeat(dots[0])
 		if lobby_search.visible:
 			var sec := int(now() - search_t0)
@@ -1910,8 +2142,21 @@ func _on_net(m: Dictionary) -> void:
 		"created":
 			lobby_code = str(m.get("code", ""))
 			big_code.text = lobby_code
+			# Вызов друга: комната создана сервером, ждём его ответа (экран мог быть «Друзья»)
+			invite_wait = str(m.get("invite", ""))
+			if current != "online":
+				show_screen("online")
 			lobby_view("wait")
 			set_lobby_status("")
+			return
+		"invited":
+			_on_invited(m)
+			return
+		"inviteNo":
+			invite_wait = ""
+			if current == "online":
+				lobby_view("main")
+				set_lobby_status(tr(INVITE_NO.get(str(m.get("why", "")), "Друг не ответил")))
 			return
 		"queued":
 			Save.rating = int(m.get("rating", Save.rating))
@@ -1923,7 +2168,7 @@ func _on_net(m: Dictionary) -> void:
 			lobby_view("search")
 			set_lobby_status("")
 			return
-		"profile", "dailyTop", "topList", "evAck", "backupOk", "restoreData", "nameRes":
+		"profile", "dailyTop", "topList", "evAck", "backupOk", "restoreData", "nameRes", "friends":
 			return   # ответы на запросы (Net.request)
 		"error":
 			if current == "online":

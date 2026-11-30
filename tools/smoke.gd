@@ -699,6 +699,25 @@ func _run() -> void:
 	g.leave_game()
 	main.show_screen("menu")
 
+	# Друзья: список по рейтингу вместе с собой, кнопка вызова только у тех, кто в сети; окно вызова
+	main.show_screen("friends")
+	main.show_friends({"me": {"name": "Metal", "rating": 1042, "av": {"a": 8, "f": "silver", "l": 11}}, "list": [
+		{"name": "Малика", "rating": 1156, "av": {"a": 1, "f": "bronze", "l": 7}, "online": true},
+		{"name": "serega_nn", "rating": 1010, "av": {"a": 6, "f": "none", "l": 4}, "online": false},
+		{"name": "Boris", "rating": 990, "av": {"a": 3, "f": "none", "l": 2}, "online": true, "busy": true}]})
+	await wait(0.4)
+	check(main.fr_list.get_child_count() == 4, "friends: list shows friends and yourself (%d rows)" % main.fr_list.get_child_count())
+	var fights: Array = main.fr_list.find_children("", "Button", true, false).filter(func(b): return b.text == "⚔")
+	check(fights.size() == 3 and fights.filter(func(b): return not b.disabled).size() == 1, "friends: only an online, free friend can be challenged")
+	await shot("49_friends")
+	main._on_invited({"from": "Малика", "code": "1234", "av": {"a": 1, "f": "bronze", "l": 7}})
+	await wait(0.4)
+	check(main.invite_root.visible and main.invite_text.text.contains("Малика"), "friends: a challenge shows a prompt (%s)" % main.invite_text.text)
+	await shot("50_invite")
+	main.answer_invite(false)
+	check(not main.invite_root.visible, "friends: declining closes the prompt")
+	main.show_screen("menu")
+
 	# Лучшие игроки (без сервера — сообщение о связи)
 	main.open_top()
 	await wait(13.0)   # подключение до 6 с + ответ до 5 с
