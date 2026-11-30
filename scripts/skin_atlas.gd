@@ -20,6 +20,7 @@ static var enabled := true
 static var _host: Node
 static var _atlases := {}      ## номер стиля → {vp, baker, tex, ready, animated, used}
 static var _tick := 0
+static var _color_idx := {}   ## цвет (rgba32) → номер в BB.COLORS
 
 
 static func _rows_per_color() -> int:
@@ -88,23 +89,38 @@ static func draw(ci: CanvasItem, pos: Vector2, s: float, col: Color, skin: int, 
 	var a = _atlases.get(skin)
 	if a == null or not a.ready or not enabled:
 		return false
-	var ci_col := BB.COLORS.find(col)
+	# Подсветка и обесцвечивание меняют цвета внутри рисунка — такие блоки рисуем по-старому
+	# (их немного: линия, которая вот-вот соберётся, фигура, которой нет места)
+	if Skins.GRAY > 0.0 or Skins.BRIGHT > 1.0:
+		return false
+	# Цвет ищем по 8-битному значению: у блоков из сохранённой партии он восстановлен из строки
+	# и в последних знаках может не совпасть с BB.COLORS
+	if _color_idx.is_empty():
+		for k in BB.COLORS.size():
+			_color_idx[BB.COLORS[k].to_rgba32()] = k
+	var ci_col: int = _color_idx.get(col.to_rgba32(), -1)
 	if ci_col < 0:
 		return false
 	a.used = _tick
-	var f: int = posmod(int(t * FPS) + i, FRAMES) if a.animated else posmod(i, FRAMES)
-	var src := Rect2((f % COLS) * STRIDE, (ci_col * _rows_per_color() + f / COLS) * STRIDE, PX, PX)
 	var half := s * 0.5
 	var dst := Rect2(pos + Vector2(half, half) * (1.0 - scale), Vector2(s, s) * scale)
-	var v := minf(Skins.BRIGHT, 1.0) * (1.0 - 0.35 * Skins.GRAY)
+	var v := Skins.BRIGHT
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	ci.draw_texture_rect_region(a.tex, dst, src, Color(v, v, v, Skins.ALPHA))
-	if Skins.GRAY > 0.0:
-		# Обесцвечивание (проигрыш, закрытый стиль): серая вуаль поверх блока
-		Skins.rrect(ci, dst, Color(0.36, 0.37, 0.42, 0.62 * Skins.GRAY), s * scale * 0.125)
-	elif Skins.BRIGHT > 1.0:
-		Skins.rrect(ci, dst, Color(1, 1, 1, minf(0.6, (Skins.BRIGHT - 1.0) * 0.7)), s * scale * 0.125)
+	if not a.animated:
+		ci.draw_texture_rect_region(a.tex, dst, _src(ci_col, posmod(i, FRAMES)), Color(v, v, v, Skins.ALPHA))
+		return true
+	# Анимация: два соседних кадра с плавным переходом между ними — движение без рывков
+	var ft := fposmod((t + i * Skins.W) * FPS, float(FRAMES))
+	var f := int(ft) % FRAMES
+	var k := ft - floorf(ft)
+	ci.draw_texture_rect_region(a.tex, dst, _src(ci_col, f), Color(v, v, v, Skins.ALPHA))
+	if k > 0.02:
+		ci.draw_texture_rect_region(a.tex, dst, _src(ci_col, (f + 1) % FRAMES), Color(v, v, v, Skins.ALPHA * k))
 	return true
+
+
+static func _src(color_i: int, f: int) -> Rect2:
+	return Rect2((f % COLS) * STRIDE, (color_i * _rows_per_color() + f / COLS) * STRIDE, PX, PX)
 
 
 ## Рисует блоки стиля в картинку: по столбцу за кадр
@@ -114,7 +130,11 @@ class Baker extends Control:
 	var animated := true
 	var _probed := false
 
+	var _frames := 0
+	var _done_at := 0
+
 	func _process(_dt: float) -> void:
+		_frames += 1
 		if col <= SkinAtlas.COLS:
 			queue_redraw()
 
@@ -122,12 +142,29 @@ class Baker extends Control:
 		var a = SkinAtlas._atlases.get(skin)
 		if a == null:
 			return
+		# Первые кадры пропускаем: пока картинка не начала обновляться, нарисованный столбец
+		# в неё не попадает (так терялся первый столбец — блоки пропадали и мигали)
+		if _frames < 3:
+			return
 		if col >= SkinAtlas.COLS:
 			if col == SkinAtlas.COLS:
+				if _done_at == 0:
+					_done_at = _frames
+				if _frames < _done_at + 2:
+					return                     # даём последнему столбцу попасть в картинку
 				# Последний столбец уже на экране картинки — больше её не перерисовываем
 				a.animated = animated
 				a.tex = (a.vp as SubViewport).get_texture()
 				a.ready = true
+				if OS.is_debug_build():
+					# Самопроверка в отладочной сборке: пустых кадров быть не должно
+					var img: Image = a.tex.get_image()
+					var holes := 0
+					for cy in BB.COLORS.size() * SkinAtlas._rows_per_color():
+						for cx in SkinAtlas.COLS:
+							if img.get_pixel(cx * SkinAtlas.STRIDE + 64, cy * SkinAtlas.STRIDE + 64).a < 0.5:
+								holes += 1
+					print("ATLAS skin=%s animated=%s empty frames=%d" % [BB.SKINS[skin][0], animated, holes])
 				(a.vp as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
 				col += 1
 				set_process(false)
@@ -135,6 +172,7 @@ class Baker extends Control:
 		Skins.reset_filters()
 		var was := SkinAtlas.enabled
 		SkinAtlas.enabled = false       # рисуем «с нуля», не из картинок
+		Skins.LOOP = SkinAtlas.FRAMES / SkinAtlas.FPS
 		if not _probed:
 			# Анимирован ли стиль: обращается ли он ко времени при рисовании
 			_probed = true
@@ -153,5 +191,6 @@ class Baker extends Control:
 				else:
 					Skins.block(self, p, SkinAtlas.PX, BB.COLORS[c], skin, 0.35, f)
 		SkinAtlas.enabled = was
+		Skins.LOOP = 0.0
 		Skins.reset_filters()
 		col += 1

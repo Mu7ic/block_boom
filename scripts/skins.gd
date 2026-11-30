@@ -77,8 +77,15 @@ static func _tf(off: Vector2, rot := 0.0, sc := Vector2.ONE) -> void:
 static var animated := false
 
 
+## При подготовке картинок блоков (SkinAtlas) анимация зацикливается на LOOP секунд:
+## периоды чуть подгоняются, чтобы в цикл укладывалось целое число повторов — иначе на стыке скачок.
+static var LOOP := 0.0
+
+
 static func ph(t: float, period: float, delay := 0.0) -> float:
 	animated = true
+	if LOOP > 0.0:
+		period = LOOP / maxf(1.0, roundf(LOOP / period))
 	return fposmod(t + delay, period) / period
 
 

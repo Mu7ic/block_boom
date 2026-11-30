@@ -729,6 +729,16 @@ func _run() -> void:
 	await wait(1.2)
 	check(SkinAtlas.is_ready(BB.skin_index("galaxy")), "atlas: block pictures for the current style are ready within a second")
 	check(SkinAtlas.is_ready(BB.skin_index("dice")), "atlas: the next owned style is prepared ahead")
+	# В картинке заполнены все кадры: пустой кадр — это пропавший или мигающий блок на поле
+	var aimg: Image = SkinAtlas._atlases[BB.skin_index("galaxy")].tex.get_image()
+	var holes := 0
+	for cy in BB.COLORS.size() * SkinAtlas._rows_per_color():
+		for cx in SkinAtlas.COLS:
+			if aimg.get_pixel(cx * SkinAtlas.STRIDE + 64, cy * SkinAtlas.STRIDE + 64).a < 0.5:
+				holes += 1
+	check(holes == 0, "atlas: every frame of every colour is filled (empty: %d)" % holes)
+	# Блок с цветом из сохранённой партии (восстановлен из строки) тоже берётся из картинки
+	check(SkinAtlas._color_idx.has(Color.html(BB.COLORS[3].to_html()).to_rgba32()), "atlas: a colour restored from a saved game is recognised")
 	BoardView.draw_usec = 0
 	BoardView.draws = 0
 	for k in 30:
