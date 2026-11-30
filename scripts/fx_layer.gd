@@ -60,6 +60,27 @@ func burst(pos: Vector2, color: Color, count: int, delay := 0.0, effect := "") -
 			"rings":
 				q.s *= 0.6
 				q.fade = 0.03
+			"leaves":
+				# Листья разлетаются и медленно опускаются, покачиваясь
+				q.v = Vector2((randf() - 0.5) * 6.0, -randf() * 4.0 - 1.0) * k
+				q.g = 0.07 * k
+				q.s *= 1.5
+				q.c = color.lerp(Color("5fd068"), 0.6)
+				q.fade = 0.014
+			"snow":
+				q.v = Vector2((randf() - 0.5) * 5.0, -randf() * 3.0 - 0.5) * k
+				q.g = 0.045 * k
+				q.s *= 1.3
+				q.c = color.lerp(Color.WHITE, 0.75)
+				q.vr *= 0.6
+				q.fade = 0.013
+			"coins":
+				q.v = Vector2((randf() - 0.5) * 6.0, -randf() * 7.0 - 2.0) * k
+				q.g = 0.34 * k
+				q.s *= 1.25
+				q.c = BB.C_GOLD
+				q.vr = 0.25 + randf() * 0.25
+				q.fade = 0.018
 		parts.append(q)
 
 
@@ -133,6 +154,25 @@ func _draw_part(inv: Transform2D, p: Dictionary) -> void:
 			draw_circle(Vector2.ZERO, s * 0.5, Color(p.c, a * 0.18))
 			draw_arc(Vector2.ZERO, s * 0.5, 0.0, TAU, 20, Color(p.c.lerp(Color.WHITE, 0.4), a * 0.9), 2.0, true)
 			draw_circle(Vector2(-s * 0.17, -s * 0.17), s * 0.1, Color(1, 1, 1, a * 0.8))
+		"leaves":
+			draw_set_transform(inv * p.p, p.rot + sin(p.rot * 3.0) * 0.4, Vector2.ONE)
+			var leaf := PackedVector2Array([Vector2(0, -s * 0.6), Vector2(s * 0.32, -s * 0.1), Vector2(s * 0.2, s * 0.4),
+				Vector2(0, s * 0.6), Vector2(-s * 0.2, s * 0.4), Vector2(-s * 0.32, -s * 0.1)])
+			draw_colored_polygon(leaf, col)
+			draw_line(Vector2(0, -s * 0.5), Vector2(0, s * 0.55), Color(1, 1, 1, a * 0.5), 1.5, true)
+		"snow":
+			draw_set_transform(inv * p.p, p.rot, Vector2.ONE)
+			for k in 3:
+				var d := Vector2.RIGHT.rotated(PI * k / 3.0) * s * 0.55
+				draw_line(-d, d, col, maxf(2.0, s * 0.16), true)
+			draw_circle(Vector2.ZERO, s * 0.14, Color(1, 1, 1, a))
+		"coins":
+			# Монетка крутится: ширина меняется, как у диска, повёрнутого ребром
+			var wdt := absf(cos(p.rot)) * 0.9 + 0.1
+			draw_set_transform(inv * p.p, 0.0, Vector2(wdt, 1.0))
+			draw_circle(Vector2.ZERO, s * 0.55, Color(Color("b8860b"), a))
+			draw_circle(Vector2.ZERO, s * 0.44, col)
+			draw_circle(Vector2(-s * 0.12, -s * 0.14), s * 0.14, Color(1, 1, 1, a * 0.7))
 		"rings":
 			draw_set_transform(inv * p.p, 0.0, Vector2.ONE)
 			if p.v == Vector2.ZERO:

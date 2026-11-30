@@ -62,7 +62,7 @@ var unlocked: int:
 
 # ---------- Копия прогресса (код восстановления) ----------
 ## Что не переносится на другой телефон: очереди отправки, адрес сервера, служебные отметки
-const LOCAL_KEYS := ["ev_q", "latest", "server", "daily_pending", "run", "backup_at"]
+const LOCAL_KEYS := ["ev_q", "latest", "server", "daily_pending", "run", "arun", "backup_at"]
 
 
 ## Весь прогресс одним словарём — для копии на сервере
@@ -109,6 +109,18 @@ var daily_pending: Dictionary:
 var run: Dictionary:
 	get: return get_v("run", {})
 	set(v): set_v("run", v)
+
+
+## Незаконченный уровень Аркады
+var arun: Dictionary:
+	get: return get_v("arun", {})
+	set(v): set_v("arun", v)
+
+
+func clear_arun() -> void:
+	if _cfg.has_section_key("save", "arun"):
+		_cfg.erase_section_key("save", "arun")
+		_cfg.save(_path)
 
 
 func clear_run() -> void:

@@ -42,6 +42,7 @@ var moves_stars: Label                ## звёзды, на которые се�
 var daily_rank: Array = []           ## [место, всего] из таблицы дня — для «Поделиться»
 var last_result: Array = [0, 0]       ## счёт последнего боя
 var _t_start := 0.0                   ## когда началась партия — для статистики
+var bomb_boom := false                ## в Аркаде взорвалась бомба — уровень проигран
 var revive_used := false              ## «второй шанс» — один раз за партию
 var combo_pill: ComboPill
 var emoji_row: HBoxContainer          ## смайлики сопернику в онлайн-бою
@@ -410,7 +411,8 @@ func _exit_tree() -> void:
 
 
 ## Камни с фруктами на старте уровня (без готовых линий); раскладка зависит только от уровня
-func seed_stones(count: int, sd: int) -> void:
+## hard — сколько камней сделать крепкими (две очистки), bombs — сколько бомб с таймером timer
+func seed_stones(count: int, sd: int, hard := 0, bombs := 0, timer := 12) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = sd
 	var placed := 0
@@ -421,6 +423,23 @@ func seed_stones(count: int, sd: int) -> void:
 		if board[i] != null:
 			continue
 		board[i] = {"c": BB.STONE, "f": pick_fruit(rng) if rng.randf() < 0.5 else ""}
+		if BBAI.full_lines(bits(board))[1] > 0:
+			board[i] = null
+			continue
+		if placed < hard:
+			board[i].h = 2
+		placed += 1
+	# Бомбы ставятся отдельным генератором — раскладка камней от них не зависит
+	var brng := RandomNumberGenerator.new()
+	brng.seed = sd ^ 0x5bd1e995
+	placed = 0
+	tries = 0
+	while placed < bombs and tries < 300:
+		tries += 1
+		var i := brng.randi() % (N * N)
+		if board[i] != null:
+			continue
+		board[i] = {"c": BB.BOMB, "f": "", "b": timer + placed * 2}
 		if BBAI.full_lines(bits(board))[1] > 0:
 			board[i] = null
 			continue
@@ -638,11 +657,17 @@ func start_game(m: String, n := 1, resume := false) -> void:
 			resumed = _load_run(Save.run)
 		if not resumed:
 			Save.clear_run()
+	bomb_boom = false
 	if mode == "arcade":
 		var def := BB.level_def(level)
 		goals = def.goals
 		level_par = def.par
-		seed_stones(def.stones, def.seed)
+		# Выход из уровня его не сбрасывает: с карты уровень продолжается с того же места
+		if resume and _load_arun(Save.arun):
+			resumed = true
+		else:
+			Save.clear_arun()
+			seed_stones(def.stones, def.seed, def.hard, def.bombs, def.bomb_timer)
 		var wd := BB.world_def(def.world)
 		main.set_bg([wd[2], wd[3]])
 	if mode == "daily":
@@ -668,6 +693,10 @@ func start_game(m: String, n := 1, resume := false) -> void:
 	if mode == "arcade":
 		var wd := BB.world_def(BB.world_of(level))
 		later(0.35, func(): float_text(tr("Уровень %d") % level, "%s %s" % [wd[1], tr(wd[0])], 2, true))
+	if mode == "arcade" and board.any(func(c): return c != null and int(c.get("h", 1)) > 1):
+		main.hint_once("hard", "🛡 Камень в рамке — крепкий.\nЛинию с ним нужно убрать дважды!")
+	if mode == "arcade" and board.any(func(c): return c != null and c.has("b")):
+		main.hint_once("bomb", "💣 У бомбы таймер ходов.\nУбери линию с ней, пока он не дошёл до нуля!")
 	if mode == "arcade":
 		main.hint_once("arcade", "🍓 Фрукты спрятаны в блоках.\nОчищай линии с ними, чтобы выполнить задание сверху!")
 	if mode == "duel":
@@ -818,9 +847,26 @@ func place(i: int, p: Dictionary, r: int, c: int) -> void:
 	var cleared := mask_indices(fl[0])
 	var n: int = fl[1]
 	var old := {}
+	var survived := {}
 	for idx in cleared:
 		old[idx] = board[idx]
-		board[idx] = null
+		if int(board[idx].get("h", 1)) > 1:
+			# Крепкий камень выдержал: теряет броню и остаётся на поле
+			var keep: Dictionary = board[idx].duplicate()
+			keep.h = int(keep.h) - 1
+			board[idx] = keep
+			survived[idx] = true
+		else:
+			board[idx] = null
+	# Бомбы тикают после каждого хода; убранная с линией бомба обезврежена
+	if mode == "arcade":
+		for idx in N * N:
+			var bc = board[idx]
+			if bc != null and bc.has("b"):
+				bc.b = int(bc.b) - 1
+				if bc.b <= 0:
+					bomb_boom = true
+					fx.burst(board_view.cell_center_global(idx), BB.BOMB, 26, 0.0, "sparks")
 	var perfect := n > 0 and bits(board) == 0
 	var res := scoring.add(p.cells.size(), n, perfect and mode != "arcade")
 	var gained: int = res.gained
@@ -907,6 +953,10 @@ func place(i: int, p: Dictionary, r: int, c: int) -> void:
 	for idx in cleared:
 		var delay := roundf(Vector2(idx / N - cr, idx % N - cc).length() * 40.0) / 1000.0
 		max_delay = maxf(max_delay, delay)
+		if survived.has(idx):
+			board_view.anim_land(idx)
+			fx.burst(board_view.cell_center_global(idx), Color.WHITE, 4, delay, "sparks")
+			continue
 		board_view.anim_clear(idx, old[idx], delay)
 		fx.burst(board_view.cell_center_global(idx), old[idx].c, 5, delay)
 		var f: String = old[idx].f
@@ -928,6 +978,8 @@ func place(i: int, p: Dictionary, r: int, c: int) -> void:
 
 	if mode == "arcade" and goals.all(func(g): return g.left == 0):
 		finished = true
+		bomb_boom = false
+		Save.clear_arun()
 		_track_game(true)
 		Missions.add("arcade")
 		Missions.add_xp(Missions.XP_WIN)
@@ -965,7 +1017,7 @@ func _after_move(max_delay: float, ev: Dictionary) -> void:
 	send_state(ev)
 	_save_run()
 	var b := bits(board)
-	if not pieces.any(func(x): return x != null and BBAI.fits_anywhere(b, x)):
+	if bomb_boom or not pieces.any(func(x): return x != null and BBAI.fits_anywhere(b, x)):
 		# В дуэли не проигрываем — поле очищается, время идёт дальше
 		if mode == "duel" or mode == "online":
 			later(max_delay + 0.5, func(): stuck_reset(false))
@@ -974,6 +1026,11 @@ func _after_move(max_delay: float, ev: Dictionary) -> void:
 		_track_game(false)
 		if mode == "classic":
 			Save.clear_run()
+		if mode == "arcade":
+			Save.clear_arun()
+			if bomb_boom:
+				board_view.shake(16.0)
+				Audio.sfx("boom")
 		later(max_delay + 0.4, func():
 			board_view.anim_dead()
 			tray.nofit = [true, true, true])
@@ -993,7 +1050,7 @@ func _after_move(max_delay: float, ev: Dictionary) -> void:
 						parts.append("%s %d" % [g.f, g.left])
 				_set_text(ov_lose, tr("Осталось собрать: ") + "  ".join(parts))
 			# «Нет ходов» в Аркаде читалось как «кончился лимит ходов» — говорим прямо, что случилось
-			ov_lose.title.text = tr("Фигуры не помещаются") if mode == "arcade" else tr("Нет ходов")
+			ov_lose.title.text = tr("Бомба взорвалась 💥") if bomb_boom else (tr("Фигуры не помещаются") if mode == "arcade" else tr("Нет ходов"))
 			ov_lose.revive.visible = mode == "classic" and not revive_used
 			_show_overlay(ov_lose, "lose")
 			Audio.sfx("lose")
@@ -1703,6 +1760,9 @@ class ComboPill extends Control:
 
 # ---------- Продолжение партии «Классики» ----------
 func _save_run() -> void:
+	if mode == "arcade" and not finished:
+		_save_arun()
+		return
 	if mode != "classic" or finished:
 		return
 	var b := []
@@ -1743,6 +1803,55 @@ func _load_run(r: Dictionary) -> bool:
 	revive_used = bool(r.get("revive", false))
 	best_at_start = int(r.get("best0", Save.best))
 	record_shown = bool(r.get("rec", false))
+	return true
+
+
+## Уровень Аркады: поле с фруктами, бронёй и таймерами бомб, фигуры, сколько осталось собрать, ходы
+func _save_arun() -> void:
+	var b := []
+	for c in board:
+		b.append(null if c == null else [c.c.to_html(), str(c.get("f", "")), int(c.get("h", 1)), int(c.get("b", 0))])
+	var ps := []
+	for p in pieces:
+		ps.append(null if p == null else [p.s, p.color.to_html(), Array(p.fruits)])
+	Save.arun = {"level": level, "board": b, "pieces": ps, "left": goals.map(func(g): return g.left), "moves": moves}
+
+
+func _load_arun(r: Dictionary) -> bool:
+	var b: Array = r.get("board", [])
+	var ps: Array = r.get("pieces", [])
+	var left: Array = r.get("left", [])
+	if int(r.get("level", 0)) != level or b.size() != N * N or ps.size() != 3 or left.size() != goals.size():
+		return false
+	var loaded := []
+	for i in N * N:
+		if b[i] == null:
+			loaded.append(null)
+			continue
+		var cell := {"c": Color.html(str(b[i][0])), "f": str(b[i][1])}
+		if int(b[i][2]) > 1:
+			cell.h = int(b[i][2])
+		if int(b[i][3]) > 0:
+			cell.b = int(b[i][3])
+		loaded.append(cell)
+	var set := [null, null, null]
+	for i in 3:
+		if ps[i] != null and int(ps[i][0]) < BB.SHAPES.size():
+			set[i] = new_piece(int(ps[i][0]))
+			set[i].color = Color.html(str(ps[i][1]))
+			var fr: Array[String] = []
+			for f in ps[i][2]:
+				fr.append(str(f))
+			if fr.size() == set[i].cells.size():
+				set[i].fruits = fr
+	var bb := bits(loaded)
+	if not set.any(func(x): return x != null and BBAI.fits_anywhere(bb, x)):
+		return false
+	board = loaded
+	pieces = set
+	for k in goals.size():
+		goals[k].left = clampi(int(left[k]), 0, int(goals[k].need))
+	moves = int(r.get("moves", 0))
 	return true
 
 

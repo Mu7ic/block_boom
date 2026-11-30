@@ -518,7 +518,7 @@ func _build_levels() -> void:
 	s.add_child(level_scroll)
 	level_map = LevelMap.new()
 	level_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	level_map.play.connect(func(n: int): game.start_game("arcade", n))
+	level_map.play.connect(func(n: int): game.start_game("arcade", n, true))   # продолжит незаконченный уровень
 	level_scroll.add_child(level_map)
 	# Шапка поверх карты
 	var head := PanelContainer.new()

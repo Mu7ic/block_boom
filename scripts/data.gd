@@ -7,13 +7,14 @@ const N := 8
 const GAME_NAME := "Block Boom"
 ## Номер сборки: как version/code в export_presets.cfg и code в site/version.json.
 ## Сервер сообщает последнюю — если она больше, в меню появляется «Есть обновление».
-const BUILD := 17
+const BUILD := 18
 const DOWNLOAD_URL := "https://kyrbo.com/blockboom/"
 const COLORS := [
 	Color("ff5d5d"), Color("ffa93b"), Color("ffd84d"), Color("4fd67a"),
 	Color("36c3ff"), Color("5d7bff"), Color("b45dff"), Color("ff6fc8"),
 ]
 const STONE := Color("5a6396")
+const BOMB := Color("b3364a")     ## бомба с таймером в Аркаде
 const FRUITS := ["🍓", "🍋", "🍇", "🍊", "🍏", "🍒"]
 
 # Цвета интерфейса
@@ -218,9 +219,30 @@ static func level_def(n: int) -> Dictionary:
 	var stones := 0
 	if n >= 3:
 		stones = clampi(3 + roundi(15.0 * d) + rng.randi_range(-2, 2) + (4 if boss else 0), 0, 24)
+	# Механики мира. Считаются отдельным генератором, чтобы раскладка камней старых уровней не изменилась.
+	#   крепкий камень — выдерживает одну очистку: линию с ним нужно убрать дважды
+	#   бомба — таймер ходов; убери линию с ней раньше, чем он дойдёт до нуля, иначе уровень проигран
+	var mech := RandomNumberGenerator.new()
+	mech.seed = hash("blockboom-arcade-mech-%d" % n)
+	var kind: int = w % WORLDS.size()
+	var hard := 0
+	var bombs := 0
+	if kind == 2 or loop > 0:
+		hard = 2 + mech.randi_range(0, 2)
+	if kind == 4:
+		hard = 4 + mech.randi_range(0, 3)
+	if kind == 5:
+		hard = 2 + mech.randi_range(0, 1)
+	if kind == 3 or (loop > 0 and kind < 3):
+		bombs = 2 if boss else 1
+	if kind == 5:
+		bombs = 3 if boss else 2
+	hard = mini(hard, stones)
+	var bomb_timer := maxi(7, (12 if kind != 5 else 10) - loop)
 	# Ходов на три звезды: подобрано по прохождениям ИИ (tools/arcade_calib.gd)
-	var par := ceili(total * PAR_PER_FRUIT + stones * PAR_PER_STONE + PAR_BASE)
-	return {"goals": goals, "stones": stones, "par": par, "world": w, "boss": boss, "seed": rng.randi()}
+	var par := ceili(total * PAR_PER_FRUIT + stones * PAR_PER_STONE + PAR_BASE + hard * 1.0 + bombs * 0.5)
+	return {"goals": goals, "stones": stones, "par": par, "world": w, "boss": boss, "seed": rng.randi(),
+		"hard": hard, "bombs": bombs, "bomb_timer": bomb_timer}
 
 
 const PAR_PER_FRUIT := 1.2
@@ -239,7 +261,7 @@ static func level_stars(moves: int, par: int) -> int:
 
 ## Ключей в награду за сезон — по лиге на его конец (как на сервере, SEASON_KEYS)
 static func season_keys(rating: int) -> int:
-	for row in [[1300, 6], [1200, 4], [1120, 3], [1050, 2]]:
+	for row in [[1350, 6], [1260, 4], [1180, 3], [1100, 2]]:
 		if rating >= row[0]:
 			return row[1]
 	return 1
@@ -260,13 +282,13 @@ static func is_color_str(v) -> bool:
 ## [порог рейтинга, название, значок, цвет]
 const LEAGUES := [
 	[0, "Бронза", "🥉", Color("d9935a")],
-	[1050, "Серебро", "🥈", Color("cfd8e8")],
-	[1120, "Золото", "🥇", Color("ffd84d")],
-	[1200, "Платина", "💠", Color("6fe0e0")],
-	[1300, "Алмаз", "💎", Color("9fb4ff")],
+	[1100, "Серебро", "🥈", Color("cfd8e8")],
+	[1180, "Золото", "🥇", Color("ffd84d")],
+	[1260, "Платина", "💠", Color("6fe0e0")],
+	[1350, "Алмаз", "💎", Color("9fb4ff")],
 ]
-## Пороги подобраны под рейтинг ±10 за бой и недельный сброс: Серебро — 5 побед сверх поражений,
-## Золото — 12, Платина — 20, Алмаз — 30. Те же числа — на сервере (SEASON_KEYS).
+## Пороги под рейтинг ±10 за бой и недельный сброс: Серебро — 10 побед сверх поражений,
+## Золото — 18, Платина — 26, Алмаз — 35. Те же числа — на сервере (SEASON_KEYS).
 
 
 # ---------- Профиль игрока: аватар, рамка, звание — всё открывается уровнем ----------
@@ -340,6 +362,9 @@ const EFFECTS := [
 	["hearts", "Сердечки", "💖"],
 	["bubbles", "Пузыри", "🔵"],
 	["rings", "Волны", "🌀"],
+	["leaves", "Листья", "🍃"],
+	["snow", "Снежинки", "❄️"],
+	["coins", "Монетки", "💰"],
 ]
 
 

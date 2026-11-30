@@ -253,7 +253,7 @@ func _run() -> void:
 	await wait(0.3)
 	var c0 := main.get_global_rect().get_center()
 	for k in BB.EFFECTS.size():
-		main.fx.burst(c0 + Vector2((k - 2.5) * 110, 0), BB.COLORS[k], 6, 0.0, BB.EFFECTS[k][0])
+		main.fx.burst(c0 + Vector2((k % 5 - 2.0) * 120, (k / 5) * 170 - 80), BB.COLORS[k % BB.COLORS.size()], 6, 0.0, BB.EFFECTS[k][0])
 	await wait(0.35)
 	await shot("20_effects")
 	Save.effect = "stars"
@@ -471,7 +471,7 @@ func _run() -> void:
 	# Призы сезона: стиль за лигу, призы за место
 	Save.set_v("got", ["classic"])
 	check(BB.prize_for_league(1000, Save.got()) == "", "prize: Bronze gets no prize style")
-	var pz := BB.prize_for_league(1150, Save.got())
+	var pz := BB.prize_for_league(1200, Save.got())
 	check(pz != "" and BB.skin_kind(BB.skin_index(pz)) == "gold", "prize: Gold league gets a Gold style (%s)" % pz)
 	Missions.keys = 0
 	Save.set_v("season_rewarded", "")
@@ -497,7 +497,7 @@ func _run() -> void:
 	main.show_screen("menu")
 
 	# Профиль: звания, аватары и рамки по уровню, сундуки за уровни, новые пороги лиг
-	check(BB.league(1049)[1] == "Бронза" and BB.league(1050)[1] == "Серебро" and BB.league(1300)[1] == "Алмаз", "leagues: new thresholds 1050 / 1120 / 1200 / 1300")
+	check(BB.league(1099)[1] == "Бронза" and BB.league(1100)[1] == "Серебро" and BB.league(1180)[1] == "Золото" and BB.league(1350)[1] == "Алмаз", "leagues: thresholds 1100 / 1180 / 1260 / 1350")
 	check(BB.title_for(1) == "Новичок" and BB.title_for(10) == "Мастер" and BB.title_for(35) == "Легенда", "profile: titles by level")
 	Save.set_v("xp", 0)
 	Save.set_v("lvl_claimed", 1)
@@ -558,7 +558,7 @@ func _run() -> void:
 	main.show_screen("top")
 	Save.rating = 1002
 	main._show_league()
-	check(main.top_league.text.contains("1002") and main.top_league_next.text.contains("48"), "league: shown on the top screen with points to the next one (%s / %s)" % [main.top_league.text, main.top_league_next.text])
+	check(main.top_league.text.contains("1002") and main.top_league_next.text.contains("98"), "league: shown on the top screen with points to the next one (%s / %s)" % [main.top_league.text, main.top_league_next.text])
 	main._show_top({"top": fake_top, "rank": 6, "total": 100})
 	await wait(0.8)
 	check(main.top_list.get_child_count() == 100, "ladder: 100 rows are shown (%d)" % main.top_list.get_child_count())
@@ -621,6 +621,82 @@ func _run() -> void:
 	main._name_from({"name": "Metal42"})
 	check(Save.player_name == "Metal42", "names: own name stays")
 	main.hide_toast()
+	main.show_screen("menu")
+
+	# Аркада: крепкие камни, бомбы, продолжение уровня
+	var d25 := BB.level_def(25)
+	var d35 := BB.level_def(35)
+	check(d25.hard > 0 and d25.bombs == 0 and d35.bombs > 0 and BB.level_def(12).hard == 0, "arcade: world 3 has tough stones, world 4 has bombs, early worlds have neither")
+	check(BB.level_def(25) == d25, "arcade: mechanics are the same on every attempt")
+	var one := -1
+	for si in BB.SHAPES.size():
+		if BB.SHAPES[si].cells.size() == 1:
+			one = si
+	g.start_game("arcade", 25)
+	await wait(0.5)
+	check(g.board.filter(func(c): return c != null and int(c.get("h", 1)) > 1).size() == d25.hard, "arcade: level 25 starts with %d tough stones" % d25.hard)
+	await shot("46_arcade_hard")
+	# Крепкий камень: первая очистка линии снимает броню, вторая убирает камень
+	for i in 64:
+		g.board[i] = null
+	g.board[0] = {"c": BB.STONE, "f": "", "h": 2}
+	for cidx in range(1, 7):
+		g.board[cidx] = {"c": BB.COLORS[0], "f": ""}
+	g.pieces = [g.new_piece(one), g.new_piece(one), g.new_piece(one)]
+	g.place(0, g.pieces[0], 0, 7)
+	await wait(0.5)
+	check(g.board[0] != null and int(g.board[0].get("h", 1)) == 1 and g.board[3] == null, "arcade: a tough stone survives the first clear without its armour")
+	for cidx in range(1, 7):
+		g.board[cidx] = {"c": BB.COLORS[0], "f": ""}
+	g.pieces = [g.new_piece(one), g.new_piece(one), g.new_piece(one)]
+	g.place(0, g.pieces[0], 0, 7)
+	await wait(0.5)
+	check(g.board[0] == null, "arcade: the second clear removes it")
+	# Бомба: линия с ней обезвреживает, таймер до нуля — проигрыш
+	g.start_game("arcade", 35)
+	await wait(0.5)
+	check(g.board.filter(func(c): return c != null and c.has("b")).size() == d35.bombs, "arcade: level 35 starts with %d bomb(s)" % d35.bombs)
+	await shot("47_arcade_bomb")
+	for i in 64:
+		g.board[i] = null
+	g.board[8] = {"c": BB.BOMB, "f": "", "b": 2}
+	for cidx in range(9, 15):
+		g.board[cidx] = {"c": BB.COLORS[0], "f": ""}
+	g.pieces = [g.new_piece(one), g.new_piece(one), g.new_piece(one)]
+	g.place(0, g.pieces[0], 1, 7)
+	await wait(0.5)
+	check(g.board[8] == null and not g.bomb_boom and not g.finished, "arcade: clearing the bomb's line defuses it")
+	g.board[40] = {"c": BB.BOMB, "f": "", "b": 1}
+	g.pieces = [g.new_piece(one), g.new_piece(one), g.new_piece(one)]
+	g.place(0, g.pieces[0], 7, 7)
+	await wait(2.4)
+	check(g.bomb_boom and g.finished and g.ov_lose.root.visible and g.ov_lose.title.text == tr("Бомба взорвалась 💥"), "arcade: the timer reaching zero loses the level (%s)" % g.ov_lose.title.text)
+	await shot("48_arcade_boom")
+	# Продолжение уровня: выход на карту его не сбрасывает
+	g.start_game("arcade", 25)
+	await wait(0.5)
+	for k in 4:
+		await play_one(g)
+	await wait(0.8)
+	var a_bits := GameScreen.bits(g.board)
+	var a_moves := g.moves
+	var a_left: Array = g.goals.map(func(x): return x.left)
+	var a_hard := g.board.filter(func(c): return c != null and int(c.get("h", 1)) > 1).size()
+	check(int(Save.arun.get("level", 0)) == 25, "arcade: the level is saved after each move")
+	g.leave_game()
+	main.open_levels()
+	await wait(0.4)
+	g.start_game("arcade", 25, true)
+	await wait(0.8)
+	check(GameScreen.bits(g.board) == a_bits and g.moves == a_moves and g.goals.map(func(x): return x.left) == a_left
+		and g.board.filter(func(c): return c != null and int(c.get("h", 1)) > 1).size() == a_hard, "arcade: reopening the level continues it (move %d)" % g.moves)
+	g.start_game("arcade", 26, true)
+	await wait(0.5)
+	check(g.moves == 0, "arcade: another level starts fresh")
+	g.start_game("arcade", 25)
+	await wait(0.4)
+	check(g.moves == 0 and Save.arun.is_empty(), "arcade: Restart begins the level again")
+	g.leave_game()
 	main.show_screen("menu")
 
 	# Лучшие игроки (без сервера — сообщение о связи)

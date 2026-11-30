@@ -1,41 +1,37 @@
 extends Node
-## Симуляция «Классики»: ИИ-игроки играют партии с генератором фигур из игры,
-## считаем ходы до проигрыша и очки по формуле игры (Scoring).
-## Запуск:  Godot --headless --path . res://tools/classic_sim.tscn -- [games=60]
+## Симуляция партий: ИИ-игроки разного уровня играют «Классику» (генератор фигур из игры)
+## и вызов дня (случайные фигуры). Считаем ходы до проигрыша и очки по формуле игры (Scoring).
+## По этим числам подбираются цели заданий и потолок результата вызова дня на сервере.
+## Запуск:  Godot --headless --path . res://tools/classic_sim.tscn -- [games=40]
 
-const MAX_MOVES := 600
+const MAX_MOVES := 800
 
 
 func _ready() -> void:
-	var games := 60
+	var games := 40
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("games="):
 			games = int(a.substr(6))
-	for ease in [false, true]:
-		BBAI.ease = ease
-		print("--- помощь при забитом поле: ", ease)
-		for player in ["weak", "mid"]:
+	for mode in ["classic", "daily"]:
+		print("=== ", mode, " ===")
+		for player in ["weak", "mid", "strong"]:
 			var mv := []
 			var sc := []
-			var ol := []
-			var lines := 0
+			var prev := []
 			var max_combo := 0
 			for g in games:
 				seed(1000 + g)
-				var r := play(player)
+				var r := play(player, mode)
 				mv.append(r.moves)
 				sc.append(r.score)
-				ol.append(r.old)
-				lines += r.lines
+				prev.append(r.prev)
 				max_combo = maxi(max_combo, r.max_combo)
 			mv.sort()
 			sc.sort()
-			ol.sort()
-			print("%-6s  старые очки: медиана %6d  (90%% %6d)" % [player, ol[games / 2], ol[games * 9 / 10]])
-			print("%-6s  ходов: медиана %4d  (10%% %4d, 90%% %4d)   очки: медиана %8d  (10%% %7d, 90%% %8d, макс %8d)   линий/ход %.2f  макс.комбо %d" % [
-				player, mv[games / 2], mv[games / 10], mv[games * 9 / 10],
-				sc[games / 2], sc[games / 10], sc[games * 9 / 10], sc[games - 1],
-				float(lines) / maxi(1, mv.reduce(func(x, y): return x + y, 0)), max_combo])
+			prev.sort()
+			print("%-6s ходов: медиана %4d (90%% %4d) | очки: 10%% %8d, медиана %8d, 90%% %9d, макс %9d | по прежнему комбо: медиана %8d, макс %9d | макс. комбо %d" % [
+				player, mv[games / 2], mv[games * 9 / 10], sc[games / 10], sc[games / 2], sc[games * 9 / 10], sc[games - 1],
+				prev[games / 2], prev[games - 1], max_combo])
 	get_tree().quit()
 
 
@@ -52,21 +48,22 @@ func choose(b: int, piece: Dictionary, player: String) -> Dictionary:
 	return all[randi() % mini(k, all.size())]
 
 
-func play(player: String) -> Dictionary:
+func play(player: String, mode: String) -> Dictionary:
 	var b := 0
 	var gen := {"since": 0}
 	var st := Scoring.new()
-	var old := 0
-	var oc := 0
+	# Прежнее правило (комбо +1 за ход с линиями) — для сравнения
+	var prev := 0
+	var pc := 0
+	var pm := 0
 	var moves := 0
-	var lines := 0
 	while moves < MAX_MOVES:
-		var ids := BBAI.smart_set(b, gen)
+		var ids: Array = BBAI.smart_set(b, gen) if mode == "classic" else []
 		var set := []
 		if ids.is_empty():
 			for t in 30:
 				set = [randi() % BB.SHAPES.size(), randi() % BB.SHAPES.size(), randi() % BB.SHAPES.size()]
-				if set.any(func(s): return BBAI.fits_anywhere(b, BB.SHAPES[s])):
+				if mode == "daily" or set.any(func(s): return BBAI.fits_anywhere(b, BB.SHAPES[s])):
 					break
 		else:
 			set = ids
@@ -81,20 +78,22 @@ func play(player: String) -> Dictionary:
 					best = m
 					bi = k
 			if bi < 0:
-				return {"moves": moves, "score": st.score, "old": old, "lines": lines, "max_combo": st.max_combo}
+				return {"moves": moves, "score": st.score, "prev": prev, "max_combo": st.max_combo}
 			var cells: int = BB.SHAPES[left[bi]].cells.size()
+			var n := int(best.lines)
 			left.remove_at(bi)
 			b = best.board
 			moves += 1
-			lines += int(best.lines)
-			st.add(cells, int(best.lines), best.lines > 0 and b == 0)
-			# Прежняя формула — для сравнения
-			old += cells
-			if best.lines > 0:
-				oc += 1
-				old += int(best.lines * best.lines * 10 * oc * (5 if best.lines >= 3 else 1)) + (300 if b == 0 else 0)
+			st.add(cells, n, n > 0 and b == 0)
+			prev += cells * Scoring.PER_CELL
+			if n > 0:
+				pc += 1
+				pm = 0
+				prev += Scoring.line_points(n) * pc + (Scoring.PERFECT if b == 0 else 0)
 			else:
-				oc = 0
-			if best.lines >= 3:
+				pm += 1
+				if pm >= Scoring.COMBO_GRACE:
+					pc = 0
+			if n >= 3:
 				gen.since = 0
-	return {"moves": moves, "score": st.score, "old": old, "lines": lines, "max_combo": st.max_combo}
+	return {"moves": moves, "score": st.score, "prev": prev, "max_combo": st.max_combo}

@@ -181,7 +181,28 @@ func _draw() -> void:
 
 
 func _cell(p: Vector2, c: Dictionary, wave: int, scale: float) -> void:
-	var stone: bool = c.c == BB.STONE
+	var bomb: bool = c.has("b")
+	var stone: bool = c.c == BB.STONE or bomb
 	var fv = c.get("f")
 	var f := "" if fv == null or not show_fruits else str(fv)
 	Skins.block(self, p, cell, c.c, skin, now(), wave, f, stone, scale, radius)
+	if scale < 0.95:
+		return
+	var r := Rect2(p, Vector2(cell, cell))
+	# Крепкий камень: двойная светлая рамка — «в броне», после первой очистки рамка пропадает
+	if int(c.get("h", 1)) > 1:
+		Skins.outline(self, r, Color(1, 1, 1, 0.85), cell * radius, cell * 0.075)
+		Skins.outline(self, r.grow(-cell * 0.14), Color(1, 1, 1, 0.4), cell * radius * 0.6, cell * 0.04)
+	# Бомба: число оставшихся ходов; на последних трёх мигает
+	if bomb and Skins.font:
+		var left := int(c.b)
+		var hot := left <= 3
+		var k := 1.0 + (0.12 * Skins.wave(Skins.ph(now(), 0.5)) if hot else 0.0)
+		var fs := int(cell * 0.56 * k)
+		var col := Color("ffe14d") if hot else Color.WHITE
+		var asc := Skins.font.get_ascent(fs)
+		var desc := Skins.font.get_descent(fs)
+		var base := Vector2(p.x, p.y + cell * 0.5 + (asc - desc) * 0.5)
+		draw_string(Skins.font, base + Vector2(0, cell * 0.04), str(left), HORIZONTAL_ALIGNMENT_CENTER, cell, fs, Color(0, 0, 0, 0.35))
+		draw_string(Skins.font, base, str(left), HORIZONTAL_ALIGNMENT_CENTER, cell, fs, col)
+		Skins.outline(self, r, Color(col, 0.9 if hot else 0.5), cell * radius, cell * 0.06)
