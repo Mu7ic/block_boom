@@ -182,7 +182,8 @@ func float_text(center: Vector2, main: String, sub: String, size := 1, gold := f
 
 
 ## Маленькое «+10» над клеткой: выскакивает, всплывает и гаснет
-func pop(center: Vector2, text: String, delay := 0.0, size := 30) -> void:
+## hold — сколько секунд надпись стоит на месте, прежде чем всплыть и погаснуть (для смайликов)
+func pop(center: Vector2, text: String, delay := 0.0, size := 30, hold := 0.0) -> void:
 	var l := UI.label(text, size, Color.WHITE, UI.F_BLACK)
 	l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -201,6 +202,13 @@ func pop(center: Vector2, text: String, delay := 0.0, size := 30) -> void:
 	tw.tween_property(l, "modulate:a", 1.0, 0.08)
 	tw.parallel().tween_property(l, "scale", Vector2.ONE * 1.2, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.tween_property(l, "scale", Vector2.ONE, 0.1)
+	if hold > 0.0:
+		# Пока стоит — слегка покачивается, чтобы взгляд за него цеплялся
+		var sway := hold / 4.0
+		for k in 2:
+			tw.tween_property(l, "rotation", 0.12, sway).set_trans(Tween.TRANS_SINE)
+			tw.tween_property(l, "rotation", -0.12, sway).set_trans(Tween.TRANS_SINE)
+		tw.tween_property(l, "rotation", 0.0, 0.08)
 	tw.tween_property(l, "position:y", c.y - sz.y * 0.5 - size * 1.4, 0.5).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.5).set_ease(Tween.EASE_IN)
 	tw.tween_callback(l.queue_free)

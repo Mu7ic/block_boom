@@ -611,6 +611,18 @@ func _run() -> void:
 	check(blocking.is_empty(), "scroll: nothing inside the lists swallows touches (%s)" % str(blocking))
 	main.show_screen("menu")
 
+	# Ники: сервер сообщает ник игрока; если просили занятый — выдан другой
+	main.open_online()
+	await wait(0.3)
+	main.name_in.text = "Metal"
+	main._name_from({"name": "Metal42", "nameTaken": "Metal"})
+	check(Save.player_name == "Metal42" and main.name_in.text == "Metal42", "names: a taken name is replaced by the one the server gave (%s)" % main.name_in.text)
+	await shot("45_name_taken")
+	main._name_from({"name": "Metal42"})
+	check(Save.player_name == "Metal42", "names: own name stays")
+	main.hide_toast()
+	main.show_screen("menu")
+
 	# Лучшие игроки (без сервера — сообщение о связи)
 	main.open_top()
 	await wait(13.0)   # подключение до 6 с + ответ до 5 с

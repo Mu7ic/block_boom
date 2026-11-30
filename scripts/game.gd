@@ -7,6 +7,7 @@ const DUEL_TIME := 180                 ## секунд
 const BOT_THINK := Vector2(1.7, 3.2)   ## пауза бота между ходами, с
 const BOT_MISTAKE := 0.15              ## шанс, что бот сходит не лучшим образом
 const EMOJI := ["👍", "😂", "😮", "😎", "😭"]   ## реакции в онлайн-бою (на сервер уходит номер)
+const EMOJI_HOLD := 2.2                ## сколько секунд смайлик висит на экране
 
 var main: Node   ## Main (экраны, подсказки, отсчёт)
 var fx: FxLayer
@@ -1338,7 +1339,7 @@ func send_emoji(k: int) -> void:
 		return
 	_emoji_t = now()
 	Net.send({"t": "emoji", "e": k})
-	fx.pop(emoji_row.get_child(k).get_global_rect().get_center() - Vector2(0, 60), EMOJI[k], 0.0, 80)
+	fx.pop(emoji_row.get_child(k).get_global_rect().get_center() - Vector2(0, 60), EMOJI[k], 0.0, 80, EMOJI_HOLD * 0.5)
 	Audio.sfx("click")
 
 
@@ -1557,7 +1558,7 @@ func on_net(m: Dictionary) -> bool:
 		"emoji":
 			var k := int(m.get("e", -1))
 			if mode == "online" and k >= 0 and k < EMOJI.size():
-				fx.pop(bot_panel.get_global_rect().get_center(), EMOJI[k], 0.0, 110)
+				fx.pop(bot_panel.get_global_rect().get_center(), EMOJI[k], 0.0, 130, EMOJI_HOLD)
 				Audio.sfx("click")
 			return true
 		"oppRematch":

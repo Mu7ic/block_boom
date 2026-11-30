@@ -956,7 +956,7 @@ function newScoring() { return { combo: 0, miss: 0 }; }
 function scoreMove(st, cells, n, perfect) {
   let gained = cells * SCORE.cell, bonus = 0;
   if (n > 0) {
-    st.combo++; st.miss = 0;
+    st.combo += n; st.miss = 0;   // серия растёт на число очищенных линий
     bonus = SCORE.line * n * (n + 1) / 2 * st.combo + (perfect ? SCORE.perfect : 0);
     gained += bonus;
   } else if (++st.miss >= SCORE.grace) st.combo = 0;
@@ -2062,7 +2062,7 @@ const TUT = [
         <div class="dPiece"><div class="cell block" style="--c:#ff6fc8"></div><div class="cell block" style="--c:#ff6fc8"></div></div>
         <div class="dHand">👆</div>`;
     } },
-  { t: 'Собирай линии', x: 'Заполни строку или столбец целиком — они исчезнут и дадут очки. Убирай линии почаще: комбо растёт ×2, ×3, ×4… и не сгорает, пока между линиями не больше двух ходов.',
+  { t: 'Собирай линии', x: 'Заполни строку или столбец целиком — они исчезнут и дадут очки. Каждая убранная линия прибавляет к комбо единицу — несколько линий за ход считаются все. Комбо не сгорает, пока между линиями не больше двух ходов.',
     demo: el => {
       const row = Array.from({ length: 8 }, (_, i) =>
         `<div class="cell${i < 6 ? ' block' : ''}" style="--c:#36c3ff"></div>`).join('');

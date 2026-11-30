@@ -78,6 +78,8 @@ var coll_bar: ProgressBar
 var coll_text: Label
 # лобби
 var name_in: LineEdit
+var name_note: Label            ## «ник свободен / занят» под полем
+var _name_tok := 0
 var server_in: LineEdit
 var code_in: LineEdit
 var lobby_main: Control
@@ -109,7 +111,7 @@ var cd_label: Label
 
 const TUT := [
 	["Перетаскивай фигуры", "Бери фигуру снизу и ставь на поле. Хватать можно за любое место вокруг фигуры."],
-	["Собирай линии", "Заполни строку или столбец целиком — они исчезнут и дадут очки. Убирай линии почаще: комбо растёт ×2, ×3, ×4… и не сгорает, пока между линиями не больше двух ходов."],
+	["Собирай линии", "Заполни строку или столбец целиком — они исчезнут и дадут очки. Каждая убранная линия прибавляет к комбо единицу — несколько линий за ход считаются все. Комбо не сгорает, пока между линиями не больше двух ходов."],
 	["Несколько линий сразу", "Чем больше линий за один ход, тем больше очков. 3 и больше — блоки меняют стиль на следующий из твоей коллекции. Новые стили — в сундуках и за уровни."],
 	["Четыре режима", "Классика — играй на рекорд.\nАркада — 30 уровней, собирай фрукты.\nПротив бота и онлайн — кто больше за 3 минуты."],
 ]
@@ -1531,6 +1533,10 @@ func _build_online() -> void:
 	name_in.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_in.custom_minimum_size = Vector2(470, 0)
 	v.add_child(UI.centered(name_in))
+	name_note = UI.label("", 23, Color(1, 1, 1, 0.6), UI.F_BOLD)
+	name_note.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	v.add_child(name_note)
+	name_in.text_changed.connect(func(_t: String): check_name())
 
 	lobby_main = VBoxContainer.new()
 	lobby_main.add_theme_constant_override("separation", 20)
@@ -1678,6 +1684,7 @@ func lobby_view(state: String) -> void:
 	lobby_wait.visible = state == "wait"
 	lobby_search.visible = state == "search"
 	name_in.visible = state == "main"
+	name_note.visible = state == "main"
 	if state == "search":
 		search_t0 = now()
 		search_time_l.text = "0:00"
@@ -1724,6 +1731,7 @@ func refresh_profile() -> void:
 	_season_from(r)
 	_latest_from(r)
 	_place_from(r)
+	_name_from(r)
 	if current == "online":
 		update_rating_label()
 
@@ -1821,6 +1829,44 @@ func set_lobby_status(t: String) -> void:
 	lobby_status.text = t
 
 
+## Ники уникальны: пока игрок печатает, спрашиваем сервер, свободен ли ник (с паузой после ввода)
+func check_name() -> void:
+	_name_tok += 1
+	var tok := _name_tok
+	var want := name_in.text.strip_edges().substr(0, 16)
+	name_note.text = ""
+	if want == "":
+		return
+	await get_tree().create_timer(0.7).timeout
+	if tok != _name_tok or current != "online":
+		return
+	var r: Dictionary = await Net.request(Save.server, {"t": "name", "id": Save.player_id, "name": want}, "nameRes", 4.0)
+	if tok != _name_tok or r.is_empty():
+		return
+	if r.get("ok", false):
+		name_note.text = tr("✓ Ник свободен")
+		name_note.add_theme_color_override("font_color", Color("7dffa0"))
+	else:
+		name_note.text = tr("✗ Ник занят. Свободен: %s") % str(r.get("suggest", ""))
+		name_note.add_theme_color_override("font_color", Color("ff9db5"))
+
+
+## Сервер сообщает ник, под которым игрок записан. Если просили занятый — объясняем, какой выдан взамен.
+func _name_from(r: Dictionary) -> void:
+	var nm := str(r.get("name", ""))
+	if nm == "":
+		return
+	var refused := str(r.get("nameTaken", ""))
+	if refused != "":
+		toast(tr("Ник «%s» занят.\nТы играешь как «%s» — сменить можно в поле имени") % [refused, nm])
+	if nm != Save.player_name:
+		Save.player_name = nm
+		if name_in.text.strip_edges() != nm:
+			_name_tok += 1   # это не ввод игрока — проверку не запускаем
+			name_in.text = nm
+			name_note.text = ""
+
+
 func player_name() -> String:
 	var n := name_in.text.strip_edges().substr(0, 16)
 	Save.player_name = n
@@ -1872,11 +1918,12 @@ func _on_net(m: Dictionary) -> void:
 			Save.rated_games = int(m.get("games", Save.rated_games))
 			_season_from(m)
 			_place_from(m)
+			_name_from(m)
 			update_rating_label()
 			lobby_view("search")
 			set_lobby_status("")
 			return
-		"profile", "dailyTop", "topList", "evAck", "backupOk", "restoreData":
+		"profile", "dailyTop", "topList", "evAck", "backupOk", "restoreData", "nameRes":
 			return   # ответы на запросы (Net.request)
 		"error":
 			if current == "online":

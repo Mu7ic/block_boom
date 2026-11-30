@@ -15,16 +15,20 @@ players[id(70)] = { id: id(70), name: 'Low', rating: 960, games: 80, wins: 30, s
 players[id(71)] = { id: id(71), name: 'Fine', rating: 1040, games: 80, wins: 45, season: cur, seasonGames: 12, avg: 20000 };
 // игрок на самом полу рейтинга
 players[id(72)] = { id: id(72), name: 'Floor', rating: 954, games: 80, wins: 20, season: cur, seasonGames: 12, avg: 20000 };
+// два старых профиля с одинаковым ником и профиль без ника — сервер должен развести их при запуске
+players[id(80)] = { id: id(80), name: 'Twin', rating: 1000, games: 9, wins: 1, season: cur, seasonGames: 0 };
+players[id(81)] = { id: id(81), name: 'twin', rating: 1000, games: 2, wins: 1, season: cur, seasonGames: 0 };
+players[id(82)] = { id: id(82), name: 'Игрок', rating: 1000, games: 1, wins: 0, season: cur, seasonGames: 0 };
 players[id(99)] = { id: id(99), name: 'Old', rating: 1900, games: 9, wins: 9, season: '2020-01-06', seasonGames: 4 };
 fs.writeFileSync(DATA, JSON.stringify({ players, daily: {} }));
-const srv = spawn(process.execPath, [path.join(root, 'server', 'server.js')], { env: { ...process.env, PORT, HOST: '127.0.0.1', DATA_FILE: DATA, LADDER_TTL_MS: '1500', BB_DEBUG: '1', BOT_AFTER_MS: '4000' }, stdio: 'ignore' });
+const srv = spawn(process.execPath, [path.join(root, 'server', 'server.js')], { env: { ...process.env, PORT, HOST: '127.0.0.1', DATA_FILE: DATA, LADDER_TTL_MS: '1500', BB_DEBUG: '1', BOT_AFTER_MS: '4000', BOT_TICK_MS: '20000' }, stdio: 'ignore' });
 let fails = 0;
 const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) fails++; };
 const ask = (msg, want) => new Promise((r, j) => { const w = new WS(`ws://127.0.0.1:${PORT}/ws`, { headers: { 'X-Forwarded-For': '10.5.5.5' } });
   w.on('open', () => w.send(JSON.stringify(msg))); w.on('message', m => { const o = JSON.parse(m); if (o.t === want) { r(o); w.close(); } }); setTimeout(() => j(new Error('нет ответа ' + want)), 7000); });
 setTimeout(async () => {
   const t1 = await ask({ t: 'top', id: id(30) }, 'topList');
-  check(t1.top.length === 100 && t1.total > 100 && t1.total <= 133, `в таблице 100 строк из ${t1.total} участников: игроки и боты наравне`);
+  check(t1.top.length === 100 && t1.total >= 130 && t1.total <= 140, `в таблице 100 строк из ${t1.total} участников: игроки и боты наравне`);
   check(t1.top.every((e, i) => i === 0 || t1.top[i - 1].rating >= e.rating), 'строки отсортированы по рейтингу');
   check(t1.top[0].name === 'P30' && t1.top[0].you === true && t1.rank === 1, `лидер — настоящий игрок, его место ${t1.rank}`);
   check(!t1.top.some(e => e.name === 'Old'), 'игрок, не игравший в этом сезоне, в таблицу не попал');
@@ -33,7 +37,8 @@ setTimeout(async () => {
   const tails = t1.top.filter(e => !/^P[0-9]+$/.test(e.name)).map(e => (e.name.match(/[0-9]+$/) || [''])[0]).filter(x => x);   // без тестовых игроков P1…P30
   check(new Set(tails).size === tails.length, `ни у каких двух имён нет одинаковых цифр в конце (с цифрами ${tails.length})`);
   const botRows = t1.top.filter(e => e.av && !/^P[0-9]+$/.test(e.name));
-  check(botRows.length >= 60 && new Set(botRows.map(e => e.rating)).size >= 12, `у ботов разные рейтинги от сыгранных боёв (ботов в сотне ${botRows.length}, разных рейтингов ${new Set(botRows.map(e => e.rating)).size})`);
+  const young = Date.now() - Date.parse(cur + 'T00:00:00Z') < 48 * 3600000;   // в первые два дня сезона боты сыграли ещё мало боёв
+  check(botRows.length >= 60 && (young || new Set(botRows.map(e => e.rating)).size >= 12), `у ботов разные рейтинги от сыгранных боёв (ботов в сотне ${botRows.length}, разных рейтингов ${new Set(botRows.map(e => e.rating)).size})`);
   const t2 = await ask({ t: 'top', id: id(5) }, 'topList');
   check(t2.at === t1.at, 'второй запрос сразу — тот же готовый список, без пересчёта');
   const mine = t2.top.findIndex(e => e.you) + 1;
@@ -66,6 +71,28 @@ setTimeout(async () => {
   const fr = await floorRun();
   check(fr[0] === 950 && fr[1] === 950, `пол рейтинга: 954 → ${fr[0]} → ${fr[1]}`);
   const tf = await ask({ t: 'top', id: id(72) }, 'topList');
+  // Ники уникальны
+  const hello = (n, name) => ask(name === undefined ? { t: 'hello', id: id(n) } : { t: 'hello', id: id(n), name }, 'profile');
+  const a80 = await hello(80), a81 = await hello(81), a82 = await hello(82);
+  check(a80.name === 'Twin' && a81.name !== 'Twin' && a81.name.toLowerCase() !== 'twin', `старый повтор разведён: больше игравший остался «${a80.name}», второй стал «${a81.name}»`);
+  check(/^Player[0-9]+$/.test(a82.name), `профиль без ника получил свой: «${a82.name}»`);
+  const n1 = await hello(600, 'Zvezda');
+  check(n1.name === 'Zvezda' && !n1.nameTaken, 'свободный ник выдан');
+  const n2 = await hello(601, 'zVEZDA');
+  check(n2.nameTaken === 'zVEZDA' && n2.name.toLowerCase() !== 'zvezda' && n2.name.toLowerCase().startsWith('zvezda'), `тот же ник в другом регистре занят: выдан «${n2.name}»`);
+  const n3 = await hello(602, 'NightOwl');
+  check(n3.nameTaken === 'NightOwl' && n3.name !== 'NightOwl', `ник бота занят: выдан «${n3.name}»`);
+  const n4 = await hello(600, 'Zvezda');
+  check(n4.name === 'Zvezda' && !n4.nameTaken, 'свой ник при повторном входе остаётся');
+  const q1 = await ask({ t: 'name', id: id(601), name: 'Zvezda' }, 'nameRes');
+  const q2 = await ask({ t: 'name', id: id(600), name: 'Zvezda' }, 'nameRes');
+  const q3 = await ask({ t: 'name', id: id(601), name: 'Kometa' }, 'nameRes');
+  check(q1.ok === false && !!q1.suggest && q2.ok === true && q3.ok === true, `проверка ника: чужой занят (предложен «${q1.suggest}»), свой и свободный — нет`);
+  await hello(600, 'Kometa2');
+  const n5 = await hello(601, 'Zvezda');
+  check(n5.name === 'Zvezda' && !n5.nameTaken, 'после смены ника старый освобождается');
+  const tn = await ask({ t: 'top', id: id(600) }, 'topList');
+  check(new Set(tn.top.map(e => e.name.toLowerCase())).size === tn.top.length, 'в таблице нет двух одинаковых ников');
   console.log(fails ? 'ЕСТЬ ОШИБКИ' : 'ВСЁ ХОРОШО');
   srv.kill(); process.exit(fails ? 1 : 0);
 }, 1200);

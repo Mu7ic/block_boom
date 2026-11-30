@@ -149,26 +149,77 @@ function checkMove(st, m, now) {
   if (n > 0 ? c < 8 * n - Math.floor(n / 2) * Math.ceil(n / 2) : c !== 0) ok = false;
   if (board && cnt !== before + p - c) ok = false;                 // клетки не берутся из ниоткуда
   if (!ok) { st.combo = 0; st.miss = 0; return gain === 0; }
-  if (n > 0) { st.combo++; st.miss = 0; } else if (++st.miss >= SCORE.grace) st.combo = 0;
+  // серия растёт на число очищенных линий — как в игре (scripts/scoring.gd)
+  if (n > 0) { st.combo += n; st.miss = 0; } else if (++st.miss >= SCORE.grace) st.combo = 0;
   const max = p * SCORE.cell + (n > 0 ? SCORE.line * n * (n + 1) / 2 * st.combo + (cnt === 0 ? SCORE.perfect : 0) : 0);
   st.score += Math.min(gain, max);
   return gain <= max;
 }
+// ---------- Ники уникальны ----------
+// У каждого игрока свой ник: без учёта регистра и лишних пробелов. Ники ботов тоже заняты.
+// Кто не ввёл ник (или оставил «Игрок»/«Player»), получает свободный вида Player4821.
+const takenNames = new Map();          // ключ ника → id игрока или 'bot'
+const nameKey = n => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const isDefaultName = n => !n || /^(игрок|player)\d*$/i.test(String(n).trim());
+function freeName(base) {
+  const stem = (isDefaultName(base) ? 'Player' : String(base)).slice(0, 12);
+  for (let k = 0; k < 200; k++) {
+    const n = stem + (k < 40 ? Math.floor(10 + Math.random() * 90) : Math.floor(1000 + Math.random() * 9000));
+    if (!takenNames.has(nameKey(n))) return n;
+  }
+  return stem + Date.now().toString(36).slice(-4);
+}
+// Свободен ли ник для игрока id (свой собственный ник — свободен)
+const nameFree = (id, name) => { const o = takenNames.get(nameKey(name)); return !o || o === id; };
+function setName(id, p, name) {
+  if (p.name && takenNames.get(nameKey(p.name)) === id) takenNames.delete(nameKey(p.name));
+  p.name = name;
+  takenNames.set(nameKey(name), id);
+  saveDb();
+}
+// Игрок просит ник wanted. Возвращает занятый ник, если отказали (тогда у игрока остаётся прежний или выдаётся свободный)
+function claimName(id, p, wanted) {
+  const mine = p.name && takenNames.get(nameKey(p.name)) === id;
+  if (isDefaultName(wanted)) {                      // ник не введён — нужен хоть какой-то свой
+    if (!mine || isDefaultName(p.name)) setName(id, p, freeName('Player'));
+    return '';
+  }
+  if (mine && nameKey(wanted) === nameKey(p.name)) { if (p.name !== wanted) setName(id, p, wanted); return ''; }
+  if (nameFree(id, wanted)) { setName(id, p, wanted); return ''; }
+  if (!mine || isDefaultName(p.name)) setName(id, p, freeName(wanted));
+  return wanted;
+}
+// Имя для гостя без профиля (веб-версия в комнате по коду): чужой ник занять нельзя
+const guestName = n => (takenNames.has(nameKey(n)) || isDefaultName(n) ? freeName(n) : n);
+// При запуске: ники ботов заняты, у игроков убираются повторы (ник остаётся у того, кто больше играл)
+function indexNames() {
+  takenNames.clear();
+  for (const n of BOT_NAMES) takenNames.set(nameKey(n), 'bot');
+  let fixed = 0;
+  for (const [id, p] of Object.entries(db.players).sort((x, y) => (y[1].games || 0) - (x[1].games || 0))) {
+    if (isDefaultName(p.name) || takenNames.has(nameKey(p.name))) { p.name = freeName(p.name); fixed++; }
+    takenNames.set(nameKey(p.name), id);
+  }
+  if (fixed) saveDb();
+}
+
 function profile(id, name, ip) {
   if (!validId(id)) return null;
   let p = db.players[id];
   if (!p) {
     if (!allowNewId(ip)) return null;
-    p = db.players[id] = { name: 'Игрок', rating: START_RATING, games: 0, wins: 0 };
+    p = db.players[id] = { name: '', rating: START_RATING, games: 0, wins: 0 };
     saveDb();
   }
   if (!p.id) p.id = id;   // нужен, чтобы найти игрока в итогах сезона
-  if (name && p.name !== name) { p.name = name; saveDb(); }
+  // name === undefined — ник не присылали (просто запрос профиля): выдаём свой, только если его ещё нет
+  p.nameTaken = name === undefined ? (p.name ? '' : claimName(id, p, '')) : claimName(id, p, name);
   rollSeason(p);
   return p;
 }
 const publicProfile = p => ({
   t: 'profile', rating: p.rating, games: p.games, wins: p.wins, latest: LATEST.code,
+  name: p.name, nameTaken: p.nameTaken || undefined,   // nameTaken — ник, в котором отказали: он занят
   ...placeOf(p),
   season: { id: seasonId(), left: Math.max(0, Math.round((seasonEnd() - Date.now()) / 1000)) },
   reward: p.reward || null,
@@ -569,8 +620,9 @@ function buildLadder() {
     .map(([id, p]) => ({ id, name: p.name, rating: p.rating, games: p.seasonGames, av: p.av || undefined }));
   simBots();
   const bots = ladderBots();
-  // В таблице — игроки и боты, сыгравшие в этом сезоне
-  const all = real.concat(bots.filter(e => e.games > 0)).sort((x, y) => y.rating - x.rating || y.games - x.games);
+  // В таблице — игроки, сыгравшие в этом сезоне, и все боты: в сотне всегда сто строк,
+  // даже в первые минуты сезона, когда никто ещё не сыграл
+  const all = real.concat(bots).sort((x, y) => y.rating - x.rating || y.games - x.games);
   // Движение с прошлого пересчёта: на сколько мест участник поднялся или опустился.
   // По нему игра рисует стрелки в таблице — видно, что рейтинг живёт.
   const key = e => (e.id ? 'p' + e.id : 'b' + e.idx);
@@ -625,6 +677,13 @@ const BOT_NAMES = [
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 // Профиль бота — примерно как у игрока: уровень рядом, рамка и аватар по этому уровню
+// Имя в комнате по коду: у игрока с профилем — его ник, у гостя — присланное, если оно не занято
+function roomName(m) {
+  const p = validId(m.id) && db.players[m.id];
+  if (p) { claimName(m.id, p, cleanName(m.name)); return p.name; }
+  return guestName(cleanName(m.name));
+}
+
 function botAv(av) {
   const l = Math.max(1, ((av && av.l) || 3) + Math.round(rnd(-3, 3)));
   const f = l >= 30 ? 'rainbow' : l >= 20 ? 'gold' : l >= 10 ? 'silver' : l >= 5 ? 'bronze' : 'none';
@@ -802,7 +861,7 @@ wss.on('connection', (ws, req) => {
     switch (m.t) {
       case 'hello': {
         // Профиль игрока: рейтинг и число боёв
-        const p = profile(m.id, m.name && cleanName(m.name), ws.ip);
+        const p = profile(m.id, m.name ? cleanName(m.name) : undefined, ws.ip);
         if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
         ws.pid = m.id;
         ws.av = cleanAv(m.av);
@@ -815,7 +874,7 @@ wss.on('connection', (ws, req) => {
         if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
         leave(ws);
         ws.pid = m.id;
-        ws.name = cleanName(m.name);
+        ws.name = p.name;
         ws.av = cleanAv(m.av);
         if (ws.av) p.av = ws.av;
         // Слабого бота без ожидания получают: новичок после серии поражений и любой, чей рейтинг
@@ -840,8 +899,9 @@ wss.on('connection', (ws, req) => {
           const e = b[m.id];
           if (e || allowNewId(ws.ip)) {
             ws.dailyAt = Date.now();
-            if (!e || raw > e.score) b[m.id] = { name: cleanName(m.name), score: raw };
-            else e.name = cleanName(m.name);
+            const dn = db.players[m.id] ? db.players[m.id].name : guestName(cleanName(m.name));   // в таблице дня — ник профиля
+            if (!e || raw > e.score) b[m.id] = { name: dn, score: raw };
+            else e.name = dn;
             pruneDaily();
             saveDb();
           }
@@ -865,7 +925,7 @@ wss.on('connection', (ws, req) => {
         r.waitTimer = setTimeout(() => { if (r.state === 'waiting') { send(ws, { t: 'error', msg: 'Время ожидания вышло' }); leave(ws); } }, WAIT_TTL);
         rooms.set(code, r);
         ws.room = r;
-        ws.name = cleanName(m.name);
+        ws.name = roomName(m);
         ws.av = cleanAv(m.av);
         if (validId(m.id)) ws.pid = m.id;
         send(ws, { t: 'created', code });
@@ -877,7 +937,7 @@ wss.on('connection', (ws, req) => {
         if (r.players.includes(ws)) return;
         if (r.players.length >= 2) return send(ws, { t: 'error', msg: 'В этой комнате уже играют' });
         leave(ws);
-        ws.name = cleanName(m.name);
+        ws.name = roomName(m);
         ws.av = cleanAv(m.av);
         if (validId(m.id)) ws.pid = m.id;
         r.players.push(ws);
@@ -931,6 +991,13 @@ wss.on('connection', (ws, req) => {
         const b = id && db.backups[id];
         if (!b) return send(ws, { t: 'restoreData', err: 'notFound' });
         send(ws, { t: 'restoreData', data: b.data, at: b.at });
+        break;
+      }
+      case 'name': {
+        // Свободен ли ник (игра спрашивает, пока игрок печатает); ничего не меняет
+        const want = cleanName(m.name);
+        const ok = validId(m.id) && !isDefaultName(want) && nameFree(m.id, want);
+        send(ws, { t: 'nameRes', name: want, ok, suggest: ok ? undefined : freeName(want) });
         break;
       }
       case 'emoji': {
@@ -989,6 +1056,7 @@ setInterval(() => {
 }, 25000);
 
 if (!process.env.STATS_KEY) saveDb();   // ключ статистики создан при первом запуске — сохраняем
+indexNames();                            // ники: заняты ботами и игроками, повторы убраны
 simBots();                               // боты догоняют время, пока сервер был выключен
 setInterval(simBots, BOT_TICK);
 server.listen(PORT, HOST, () => {
