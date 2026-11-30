@@ -76,7 +76,38 @@ func buzz(p) -> void:
 	else:
 		ms = int(p)
 	# Толчок короче 30 мс многие телефоны не отрабатывают вовсе, а на слабой силе он не ощущается
-	Input.vibrate_handheld(clampi(ms, 30, 400), 0.9)
+	ms = clampi(ms, 30, 400)
+	if not _buzz_media(ms):
+		Input.vibrate_handheld(ms, 0.9)
+
+
+var _vib = null          ## android.os.Vibrator
+var _vib_attr = null     ## VibrationAttributes «медиа»
+var _vib_effect = null   ## класс VibrationEffect
+var _vib_tried := false
+
+
+## Вибрация «как у игры». Обычный вызов Godot Android относит к «отклику на касание» и молча
+## отбрасывает, если у человека выключена тактильная отдача в настройках телефона (на Xiaomi — часто).
+## Здесь толчок помечается как медиа/игра — он зависит только от общей вибрации телефона.
+## Нужен Android 13+; на старых и при любой ошибке — false, и сработает обычный вызов.
+func _buzz_media(ms: int) -> bool:
+	if not _vib_tried:
+		_vib_tried = true
+		if OS.get_name() == "Android" and Engine.has_singleton("AndroidRuntime"):
+			var ver = JavaClassWrapper.wrap("android.os.Build$VERSION")
+			if ver != null and int(ver.SDK_INT) >= 33:
+				var act = Engine.get_singleton("AndroidRuntime").getActivity()
+				var attrs = JavaClassWrapper.wrap("android.os.VibrationAttributes")
+				_vib_effect = JavaClassWrapper.wrap("android.os.VibrationEffect")
+				if act != null and attrs != null and _vib_effect != null:
+					_vib = act.getSystemService("vibrator")
+					_vib_attr = attrs.createForUsage(19)   # USAGE_MEDIA
+		print("vibro: media path ", "on" if _vib != null and _vib_attr != null else "off")
+	if _vib == null or _vib_attr == null:
+		return false
+	_vib.vibrate(_vib_effect.createOneShot(ms, 230), _vib_attr)
+	return true
 
 
 # ---------- Эффекты ----------
