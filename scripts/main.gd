@@ -165,6 +165,18 @@ func _ready() -> void:
 	_build_tutorial()
 	add_child(fx)
 	fx.z_index = 30
+	# Номер сборки внизу экрана — чтобы было видно, какая версия стоит
+	var ver := Label.new()
+	ver.text = "v%s (%d)" % [BB.VERSION, BB.BUILD]
+	ver.add_theme_font_size_override("font_size", 18)
+	ver.modulate = Color(1, 1, 1, 0.38)
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ver.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ver.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	ver.offset_top = -34
+	ver.offset_bottom = -8
+	ver.z_index = 20
+	add_child(ver)
 	Net.message.connect(_on_net)
 	Missions.done.connect(func(txt: String):
 		toast(tr("🎯 Задание выполнено! +🔑") + "\n" + txt)
