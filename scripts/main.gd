@@ -1623,6 +1623,10 @@ func _build_backup() -> void:
 	bk_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	bk_status.custom_minimum_size = Vector2(600, 70)
 	v.add_child(UI.centered(bk_status))
+	# Ссылка на политику конфиденциальности: Google Play требует, чтобы она была и в самой игре
+	var priv := UI.button("Политика конфиденциальности", Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.6), 22, Vector2(0, 52))
+	priv.pressed.connect(func(): OS.shell_open(BB.PRIVACY_URL))
+	v.add_child(UI.centered(priv))
 	_back_button(s, func(): show_screen("menu"))
 
 

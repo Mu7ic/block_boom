@@ -113,9 +113,16 @@ static func draw(ci: CanvasItem, pos: Vector2, s: float, col: Color, skin: int, 
 	var ft := fposmod((t + i * Skins.W) * FPS, float(FRAMES))
 	var f := int(ft) % FRAMES
 	var k := ft - floorf(ft)
-	ci.draw_texture_rect_region(a.tex, dst, _src(ci_col, f), Color(v, v, v, Skins.ALPHA))
-	if k > 0.02:
-		ci.draw_texture_rect_region(a.tex, dst, _src(ci_col, (f + 1) % FRAMES), Color(v, v, v, Skins.ALPHA * k))
+	# Прозрачность двух кадров подобрана так, чтобы вместе они всегда давали ровно Skins.ALPHA.
+	# Иначе полупрозрачный блок (тень фигуры на поле) становился то плотнее, то бледнее
+	# десять раз в секунду — мигал.
+	if k < 0.02:
+		k = 0.0
+	var a2 := Skins.ALPHA * k
+	var a1 := Skins.ALPHA * (1.0 - k) / maxf(0.001, 1.0 - a2)
+	ci.draw_texture_rect_region(a.tex, dst, _src(ci_col, f), Color(v, v, v, a1))
+	if k > 0.0:
+		ci.draw_texture_rect_region(a.tex, dst, _src(ci_col, (f + 1) % FRAMES), Color(v, v, v, a2))
 	return true
 
 

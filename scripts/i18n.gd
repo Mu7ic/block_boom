@@ -149,6 +149,7 @@ const EN := {
 	"Код скопирован. Сохрани его там, где не потеряешь": "Code copied. Keep it somewhere you won't lose it",
 	"Вернуть прогресс по коду": "Restore progress with a code",
 	"Вернуть прогресс": "Restore progress",
+	"Политика конфиденциальности": "Privacy Policy",
 	"Получи код восстановления. С ним прогресс, коллекцию и рейтинг можно вернуть на другом телефоне или после переустановки игры.": "Get a recovery code. With it you can bring your progress, collection and rating back on another phone or after reinstalling the game.",
 	"Твой код восстановления. Запиши его и никому не показывай: с ним можно забрать весь прогресс. Копия обновляется сама, пока есть интернет.": "Your recovery code. Write it down and keep it private: anyone who has it can take your progress. The backup updates itself while you are online.",
 	"Сохраняем…": "Saving…",

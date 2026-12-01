@@ -380,7 +380,9 @@ func _run() -> void:
 	var lv0: int = Missions.level_info().level
 	keys0 = Missions.keys
 	Missions.add_xp(Missions.xp_need(lv0))
-	check(Missions.level_info().level == lv0 + 1 and Missions.keys == keys0 + 1, "level: xp raises level and gives a key")
+	# На уровнях из BB.LEVEL_CHESTS к ключу добавляется целый сундук
+	var lv_keys: int = 1 + (Missions.KEYS_PER_CHEST if BB.LEVEL_CHESTS.has(lv0 + 1) else 0)
+	check(Missions.level_info().level == lv0 + 1 and Missions.keys == keys0 + lv_keys, "level: xp raises level and gives a key")
 	main.show_screen("menu")
 	await wait(0.5)
 	check(main.lvl_l.text.contains(str(lv0 + 1)), "level: shown in menu (%s)" % main.lvl_l.text)

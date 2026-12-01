@@ -7,9 +7,10 @@ const N := 8
 const GAME_NAME := "Block Boom"
 ## Номер сборки: как version/code в export_presets.cfg и code в site/version.json.
 ## Сервер сообщает последнюю — если она больше, в меню появляется «Есть обновление».
-const BUILD := 22
-const VERSION := "1.21"   ## имя версии — то же, что в export_presets.cfg и site/version.json
+const BUILD := 23
+const VERSION := "1.22"   ## имя версии — то же, что в export_presets.cfg и site/version.json
 const DOWNLOAD_URL := "https://kyrbo.com/blockboom/"
+const PRIVACY_URL := "https://kyrbo.com/blockboom/privacy"
 const COLORS := [
 	Color("ff5d5d"), Color("ffa93b"), Color("ffd84d"), Color("4fd67a"),
 	Color("36c3ff"), Color("5d7bff"), Color("b45dff"), Color("ff6fc8"),
