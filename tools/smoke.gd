@@ -1,17 +1,34 @@
 extends Node
 ## Проверка «на дым»: проходит все режимы ходами ИИ и снимает скриншоты экранов.
-## Запуск:  Godot --path . res://tools/smoke.tscn -- --test-save [--shots]
+## Запуск:  Godot --path . res://tools/smoke.tscn -- --test-save [--shots | --shots-hd]
+## --shots-hd — снимки 1080×1920 для страницы в магазине: игра рисуется в отдельное полотно,
+## потому что окно выше экрана компьютера сделать нельзя.
 ## Скриншоты — в user://shots/. Прогресс игрока не трогает (отдельный файл сохранения).
 
 var main: Control
 var shots := false
+var shot_vp: SubViewport      ## полотно 1080×1920 для --shots-hd
 var errors := 0
 
 
 func _ready() -> void:
 	shots = "--shots" in OS.get_cmdline_user_args()
 	main = load("res://scenes/main.tscn").instantiate()
-	add_child(main)
+	if "--shots-hd" in OS.get_cmdline_user_args():
+		shots = true
+		shot_vp = SubViewport.new()
+		shot_vp.size = Vector2i(1080, 1920)
+		shot_vp.size_2d_override = Vector2i(720, 1280)
+		shot_vp.size_2d_override_stretch = true
+		shot_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		add_child(shot_vp)
+		shot_vp.add_child(main)
+		# Номер сборки внизу экрана на снимках для магазина не нужен
+		for ch in main.get_children():
+			if ch is Label and (ch as Label).text.begins_with("v%s" % BB.VERSION):
+				ch.visible = false
+	else:
+		add_child(main)
 	_run.call_deferred()
 
 
@@ -24,7 +41,8 @@ func shot(name: String) -> void:
 		return
 	await RenderingServer.frame_post_draw
 	DirAccess.make_dir_recursive_absolute("user://shots")
-	get_viewport().get_texture().get_image().save_png("user://shots/%s.png" % name)
+	var vp: Viewport = shot_vp if shot_vp != null else get_viewport()
+	vp.get_texture().get_image().save_png("user://shots/%s%s.png" % ["hd_" if shot_vp != null else "", name])
 	print("shot ", name)
 
 
