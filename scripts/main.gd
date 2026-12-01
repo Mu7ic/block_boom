@@ -2123,6 +2123,11 @@ func check_name() -> void:
 	if tok != _name_tok or r.is_empty():
 		return
 	if r.get("ok", false):
+		# Свободный ник сохраняем сразу и занимаем на сервере. Раньше он запоминался только при входе в бой:
+		# ввёл ник, вышел из раздела — и ник пропадал.
+		if want != Save.player_name:
+			Save.player_name = want
+			refresh_profile()
 		name_note.text = tr("✓ Ник свободен")
 		name_note.add_theme_color_override("font_color", Color("7dffa0"))
 	else:

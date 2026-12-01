@@ -91,6 +91,12 @@ setTimeout(async () => {
   await hello(600, 'Kometa2');
   const n5 = await hello(601, 'Zvezda');
   check(n5.name === 'Zvezda' && !n5.nameTaken, 'после смены ника старый освобождается');
+  // Выданный сервером ник не должен меняться: ни при входе без ника, ни когда игра присылает его же
+  const g1 = await hello(700, '');
+  const g2 = await hello(700, '');
+  const g3 = await hello(700, g1.name);
+  const g4 = await ask({ t: 'quick', id: id(700), name: g1.name, sim: 1 }, 'start').then(() => hello(700, 'Player')).catch(() => hello(700, 'Player'));
+  check(/^Player[0-9]+$/.test(g1.name) && g2.name === g1.name && g3.name === g1.name && g4.name === g1.name, `выданный ник «${g1.name}» остаётся при повторных входах`);
   const tn = await ask({ t: 'top', id: id(600) }, 'topList');
   check(new Set(tn.top.map(e => e.name.toLowerCase())).size === tn.top.length, 'в таблице нет двух одинаковых ников');
   console.log(fails ? 'ЕСТЬ ОШИБКИ' : 'ВСЁ ХОРОШО');

@@ -162,7 +162,9 @@ function checkMove(st, m, now) {
 // Кто не ввёл ник (или оставил «Игрок»/«Player»), получает свободный вида Player4821.
 const takenNames = new Map();          // ключ ника → id игрока или 'bot'
 const nameKey = n => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim();
-const isDefaultName = n => !n || /^(игрок|player)\d*$/i.test(String(n).trim());
+// «Ника нет»: пусто или просто «Игрок»/«Player». Выданный сервером ник (Player57) — уже настоящий:
+// раньше он тоже считался «никаким», и сервер выдавал игроку новый при каждом входе и перезапуске.
+const isDefaultName = n => !n || /^(игрок|player)$/i.test(String(n).trim());
 function freeName(base) {
   const stem = (isDefaultName(base) ? 'Player' : String(base)).slice(0, 12);
   for (let k = 0; k < 200; k++) {
