@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Block Boom — Delete your profile and data</title>
+<meta name="description" content="How to request deletion of your Block Boom player profile and the data linked to it.">
+<meta name="theme-color" content="#2a2f73">
+<link rel="icon" href="img/icon.svg?v=4">
+<style>
+  :root { --bg1:#1d2757; --bg2:#3b2a7a; --gold:#ffd84d; --green:#4fd08a; --ink:#1b1f3b; --card:rgba(255,255,255,.08); }
+  * { box-sizing:border-box; }
+  html,body { margin:0; }
+  body { min-height:100vh; color:#fff; font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+         background:linear-gradient(160deg,var(--bg1),var(--bg2)) fixed; }
+  a { color:var(--gold); }
+  .wrap { position:relative; max-width:760px; margin:0 auto; padding:28px 20px 56px; }
+  .lang { position:absolute; top:16px; right:16px; border:0; border-radius:999px; padding:8px 16px;
+          background:rgba(255,255,255,.14); color:#fff; font:700 15px system-ui,sans-serif; cursor:pointer; }
+  .home { display:inline-flex; align-items:center; gap:10px; text-decoration:none; color:#fff; font-weight:800; font-size:18px; }
+  .home img { width:40px; height:40px; border-radius:11px; }
+  h1 { font-size:34px; line-height:1.15; margin:28px 0 12px; }
+  h2 { font-size:22px; margin:32px 0 10px; }
+  p, ul { margin:0 0 12px; }
+  ul { padding-left:22px; }
+  li { margin-bottom:6px; }
+  ol.steps { counter-reset:s; list-style:none; padding:0; margin:0 0 12px; display:grid; gap:12px; }
+  ol.steps li { counter-increment:s; background:var(--card); border-radius:18px; padding:16px 18px 16px 64px; position:relative; margin:0; }
+  ol.steps li::before { content:counter(s); position:absolute; left:16px; top:14px; width:34px; height:34px; border-radius:50%;
+         background:var(--green); color:var(--ink); font-weight:900; display:grid; place-items:center; }
+  .btn { display:inline-block; padding:14px 26px; border-radius:999px; font-weight:800; text-decoration:none;
+         color:var(--ink); background:var(--gold); margin:4px 0 8px; }
+  footer { margin-top:44px; opacity:.55; font-size:14px; text-align:center; }
+  footer a { color:inherit; }
+  [hidden] { display:none !important; }
+  @media (max-width:760px) { h1 { font-size:27px; } .wrap { padding:18px 16px 44px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <button class="lang" id="lang" type="button">RU</button>
+  <a class="home" href="./"><img src="img/icon.svg?v=4" alt="">Block Boom</a>
+
+  <!-- ================= English ================= -->
+  <main id="en">
+    <h1>Delete your Block Boom profile and data</h1>
+    <p>Block Boom (developer: Kyrbo) has no login or password: a player profile — a random Player ID and a nickname — is created automatically when you first go online. You can ask us to delete this profile and everything linked to it.</p>
+
+    <h2>How to request deletion</h2>
+    <ol class="steps">
+      <li>Open the game and find your <b>nickname</b> — it is shown in the online battle section of the game. If you have a <b>recovery code</b> (menu → “Save progress”), you can use it instead.</li>
+      <li>Send an email to <a href="mailto:support@kyrbo.com?subject=Block%20Boom%3A%20delete%20my%20data">support@kyrbo.com</a> with the subject “Block Boom: delete my data” and your nickname or recovery code in the text.</li>
+      <li>We delete the data from the server within <b>30 days</b> and confirm it by replying to your email.</li>
+      <li>Uninstall the game or clear its data in Android settings — this removes the copy of your progress stored on your device.</li>
+    </ol>
+    <a class="btn" href="mailto:support@kyrbo.com?subject=Block%20Boom%3A%20delete%20my%20data">Write to support@kyrbo.com</a>
+
+    <h2>What is deleted</h2>
+    <ul>
+      <li>your player profile: Player ID, nickname, avatar choice;</li>
+      <li>rating, battle and season results, daily challenge results;</li>
+      <li>your friends list, and your entry in other players’ friends lists;</li>
+      <li>the backup of your progress and its recovery code;</li>
+      <li>usage statistics linked to your Player ID.</li>
+    </ul>
+
+    <h2>What is kept</h2>
+    <ul>
+      <li>Aggregated daily counters that cannot be linked to you (for example, how many games were played that day) — kept for up to 90 days.</li>
+      <li>Technical server logs, which may contain IP addresses — kept for a limited time for security and then removed.</li>
+    </ul>
+    <p>Deletion cannot be undone: the rating, collection and progress stored on the server cannot be restored afterwards.</p>
+    <p>More about the data the game handles: <a href="privacy">Privacy Policy</a>.</p>
+  </main>
+
+  <!-- ================= Русский ================= -->
+  <main id="ru" hidden>
+    <h1>Удаление профиля и данных Block Boom</h1>
+    <p>В Block Boom (разработчик: Kyrbo) нет логина и пароля: профиль игрока — случайный код и ник — создаётся сам при первом выходе в сеть. Вы можете попросить удалить этот профиль и всё, что с ним связано.</p>
+
+    <h2>Как запросить удаление</h2>
+    <ol class="steps">
+      <li>Откройте игру и посмотрите свой <b>ник</b> — он показан в разделе онлайн-боя. Если у вас есть <b>код восстановления</b> (меню → «Сохранение прогресса»), можно указать его.</li>
+      <li>Напишите на <a href="mailto:support@kyrbo.com?subject=Block%20Boom%3A%20delete%20my%20data">support@kyrbo.com</a> письмо с темой «Block Boom: delete my data» и укажите в нём ник или код восстановления.</li>
+      <li>Мы удалим данные с сервера в течение <b>30 дней</b> и подтвердим это ответом на письмо.</li>
+      <li>Удалите игру или очистите её данные в настройках Android — так сотрётся копия прогресса на вашем устройстве.</li>
+    </ol>
+    <a class="btn" href="mailto:support@kyrbo.com?subject=Block%20Boom%3A%20delete%20my%20data">Написать на support@kyrbo.com</a>
+
+    <h2>Что удаляется</h2>
+    <ul>
+      <li>профиль игрока: код игрока, ник, выбранный аватар;</li>
+      <li>рейтинг, результаты боёв и сезонов, результаты вызова дня;</li>
+      <li>список друзей и ваша запись в списках друзей других игроков;</li>
+      <li>копия прогресса и код восстановления;</li>
+      <li>статистика использования, привязанная к коду игрока.</li>
+    </ul>
+
+    <h2>Что сохраняется</h2>
+    <ul>
+      <li>Общие дневные счётчики, которые нельзя связать с вами (например, сколько партий сыграно за день), — до 90 дней.</li>
+      <li>Технические журналы сервера, где могут быть IP-адреса, — ограниченное время в целях безопасности, затем удаляются.</li>
+    </ul>
+    <p>Удаление необратимо: рейтинг, коллекцию и прогресс, хранившиеся на сервере, вернуть будет нельзя.</p>
+    <p>Подробнее о данных, с которыми работает игра: <a href="privacy">Политика конфиденциальности</a>.</p>
+  </main>
+
+  <footer>Block Boom · kyrbo.com · <a href="privacy">Privacy Policy</a></footer>
+</div>
+<script>
+  // Язык: английский по умолчанию, русский — если его выбрали кнопкой (общий выбор с главной страницей)
+  function setLang(l) {
+    document.documentElement.lang = l;
+    document.getElementById('en').hidden = l !== 'en';
+    document.getElementById('ru').hidden = l !== 'ru';
+    document.title = l === 'en' ? 'Block Boom — Delete your profile and data' : 'Block Boom — Удаление профиля и данных';
+    document.getElementById('lang').textContent = l === 'en' ? 'RU' : 'EN';
+    try { localStorage.setItem('bb-lang', l); } catch (e) {}
+  }
+  let lang = null;
+  try { lang = localStorage.getItem('bb-lang'); } catch (e) {}
+  setLang(lang === 'ru' ? 'ru' : 'en');
+  document.getElementById('lang').onclick = () => setLang(document.documentElement.lang === 'en' ? 'ru' : 'en');
+</script>
+</body>
+</html>

@@ -464,6 +464,8 @@ function serveSite(url, req, res) {
     return sendFile(res, path.join(SITE_DIR, 'index.html'), 'text/html; charset=utf-8', { 'Cache-Control': 'no-cache' });
   if (url === '/blockboom/privacy' || url === '/blockboom/privacy.html')   // политика конфиденциальности (ссылка в Google Play и в игре)
     return sendFile(res, path.join(SITE_DIR, 'privacy.html'), 'text/html; charset=utf-8', { 'Cache-Control': 'no-cache' });
+  if (url === '/blockboom/delete' || url === '/blockboom/delete.html')     // как удалить профиль и данные (ссылка в Google Play)
+    return sendFile(res, path.join(SITE_DIR, 'delete.html'), 'text/html; charset=utf-8', { 'Cache-Control': 'no-cache' });
   if (url === '/blockboom/play/')
     return sendFile(res, GAME_FILE, 'text/html; charset=utf-8', { 'Cache-Control': 'no-cache' });
   const apk = url.match(/^\/blockboom\/(BlockBoom(-32bit)?\.apk)$/);
