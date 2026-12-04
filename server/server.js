@@ -90,7 +90,7 @@ const MOVE_BURST = 4;                // столько ходов может п�
 // до 56 тысяч: фигуры случайные и партии короткие. 400 тысяч — запас в семь раз.
 const DAILY_MAX_SCORE = 400000;
 const DAILY_MIN_GAP = 8000;          // результат вызова дня — не чаще раза в 8 секунд
-const SCORE = { cell: 10, line: 100, perfect: 3000, grace: 3 };   // как в scripts/scoring.gd
+const SCORE = { cell: 10, line: 100, perfect: 3000, perfectCombo: 5, grace: 5 };   // как в scripts/scoring.gd
 
 const pairRated = {};    // день → { 'idA|idB': число рейтинговых боёв }
 const sameNetRated = {}; // день → { id: число рейтинговых боёв с соперником из своей сети }
@@ -152,7 +152,7 @@ function checkMove(st, m, now) {
   if (board && cnt !== before + p - c) ok = false;                 // клетки не берутся из ниоткуда
   if (!ok) { st.combo = 0; st.miss = 0; return gain === 0; }
   // серия растёт на число очищенных линий — как в игре (scripts/scoring.gd)
-  if (n > 0) { st.combo += n; st.miss = 0; } else if (++st.miss >= SCORE.grace) st.combo = 0;
+  if (n > 0) { st.combo += n + (cnt === 0 ? SCORE.perfectCombo : 0); st.miss = 0; } else if (++st.miss >= SCORE.grace) st.combo = 0;
   const max = p * SCORE.cell + (n > 0 ? SCORE.line * n * (n + 1) / 2 * st.combo + (cnt === 0 ? SCORE.perfect : 0) : 0);
   st.score += Math.min(gain, max);
   return gain <= max;

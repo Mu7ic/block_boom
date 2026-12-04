@@ -6,12 +6,13 @@ extends RefCounted
 ##   серия:       каждая очищенная линия прибавляет к серии единицу (три линии разом — сразу +3),
 ##                а серия умножает очки линий: ×1, ×2, ×3…
 ##                серия не рвётся, пока между очищениями не больше COMBO_GRACE ходов без линий
-##   чистое поле: +3000
+##   чистое поле: +3000 и сразу +PERFECT_COMBO к серии (она уже умножает очки этого хода)
 
 const PER_CELL := 10
 const PER_LINE := 100
 const PERFECT := 3000
-const COMBO_GRACE := 3      ## сколько ходов подряд без линий можно сделать, не потеряв серию
+const PERFECT_COMBO := 5    ## на сколько вырастает серия за полностью очищенное поле
+const COMBO_GRACE := 5      ## сколько ходов подряд без линий можно сделать, не потеряв серию
 
 var score := 0
 var combo := 0              ## текущая серия очищений
@@ -25,6 +26,8 @@ func add(cells: int, n: int, perfect: bool) -> Dictionary:
 	var bonus := 0
 	if n > 0:
 		combo += n          # две линии за ход — серия растёт на два, три — на три
+		if perfect:
+			combo += PERFECT_COMBO
 		miss = 0
 		max_combo = maxi(max_combo, combo)
 		bonus = line_points(n) * combo

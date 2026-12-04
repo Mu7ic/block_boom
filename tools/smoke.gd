@@ -80,8 +80,56 @@ func play_one(g: GameScreen) -> bool:
 	return ai_move(g)
 
 
+## Правила серии и помощь в полной очистке поля
+func _check_combo_rules() -> void:
+	var st := Scoring.new()
+	st.add(4, 1, false)
+	var r1 := st.add(4, 1, true)
+	check(st.combo == 2 + Scoring.PERFECT_COMBO and r1.gained == 4 * Scoring.PER_CELL + Scoring.PER_LINE * st.combo + Scoring.PERFECT,
+		"combo: a cleared board adds %d to the streak at once (combo %d, +%d)" % [Scoring.PERFECT_COMBO, st.combo, r1.gained])
+	for k in Scoring.COMBO_GRACE - 1:
+		st.add(1, 0, false)
+	check(st.combo > 0 and st.moves_left() == 1, "combo: survives %d moves without lines" % (Scoring.COMBO_GRACE - 1))
+	st.add(1, 0, false)
+	check(st.combo == 0, "combo: resets after %d moves without lines" % Scoring.COMBO_GRACE)
+	# Нижняя строка без двух клеток: одна фигура очищает поле
+	var b := 0
+	for c in 6:
+		b |= 1 << (7 * 8 + c)
+	var p1 := BBAI.find_perfect(b)
+	check(p1.get("s", []).size() == 1 and BB.SHAPES[p1.s[0]].cells.size() == 2, "perfect: one piece that empties the board is found")
+	# Две строки в разных концах поля, в каждой не хватает двух клеток: нужны две фигуры
+	for c in 6:
+		b |= 1 << c
+	var t0 := Time.get_ticks_usec()
+	var p2 := BBAI.find_perfect(b)
+	check(p2.get("s", []).size() == 2, "perfect: two pieces that empty the board are found (%s)" % str(p2.get("s", [])))
+	# Разбросанные клетки: очистки нет, и поиск не тормозит выдачу фигур
+	b = 0
+	for k in 20:
+		b |= 1 << ((k * 7 + 3) % 64)
+	var t1 := Time.get_ticks_usec()
+	var p3 := BBAI.find_perfect(b)
+	print("PERF find_perfect: two pieces %.1f ms, none %.1f ms" % [(t1 - t0) / 1000.0, (Time.get_ticks_usec() - t1) / 1000.0])
+	check(p3.is_empty(), "perfect: nothing offered when the board cannot be emptied")
+	# Тройка фигур для почти пустого поля содержит очищающую фигуру (в большинстве выдач)
+	b = 0
+	for c in 6:
+		b |= 1 << (7 * 8 + c)
+	var hits := 0
+	for k in 40:
+		var ids: Array = BBAI.smart_set(b, {"since": 0})
+		for id in ids:
+			var m := BBAI.best_move(b, BB.SHAPES[id])
+			if not m.is_empty() and m.board == 0:
+				hits += 1
+				break
+	check(hits >= 20, "perfect: the piece set helps to empty the board (%d of 40 sets)" % hits)
+
+
 func _run() -> void:
 	var g: GameScreen = main.game
+	_check_combo_rules()
 	await wait(1.6)
 	await shot("01_splash")
 	main.show_screen("menu")

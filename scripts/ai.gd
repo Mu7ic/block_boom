@@ -12,6 +12,11 @@ const CANDIDATES := 14   ## сколько случайных фигур рас�
 const DANGER_FILL := 22
 const DANGER_CANDIDATES := 24
 static var ease := true      ## выключается только в tools/classic_sim.gd для сравнения
+## Помощь в полной очистке: когда на поле осталось мало клеток, ищем 1–2 фигуры,
+## после которых поле становится пустым, и выдаём их в тройке
+const PERFECT_FILL := 20     ## с какого числа клеток на поле начинаем искать
+const PERFECT_CHANCE := 0.75 ## как часто найденную очистку выдаём (не каждый раз — иначе слишком легко)
+
 const LOW56 := 0x00FFFFFFFFFFFFFF
 
 static var ROW: PackedInt64Array
@@ -262,6 +267,51 @@ static func _tops_on(bb: int, k: int, per: int) -> Array:
 	return res.slice(0, k)
 
 
+## Фигуры, которыми поле b можно очистить целиком: {s: [одна или две фигуры по порядку], board: 0} или {}.
+## Сначала одна фигура; затем две — первая должна что-то очистить, вторая убирает остаток.
+static func find_perfect(b: int) -> Dictionary:
+	if b == 0 or popcount(b) > PERFECT_FILL:
+		return {}
+	var shapes: Array = BB.SHAPES
+	var firsts := []      # ходы первой фигуры, после которых клеток стало меньше
+	var found := []
+	for s in shapes.size():
+		var sh: Dictionary = shapes[s]
+		var base: int = sh.base
+		for r in N - sh.h + 1:
+			for c in N - sh.w + 1:
+				var m: int = base << (r * N + c)
+				if b & m:
+					continue
+				var fl := full_lines(b | m)
+				if fl[1] == 0:
+					continue
+				var nb: int = (b | m) & ~int(fl[0])
+				if nb == 0:
+					found.append([s])
+				else:
+					firsts.append([popcount(nb), s, nb])
+	if not found.is_empty():
+		return {"s": found[randi() % found.size()], "board": 0}
+	firsts.sort_custom(func(x, y): return x[0] < y[0])
+	for f in firsts.slice(0, 16):
+		var b1: int = f[2]
+		for s in shapes.size():
+			var sh: Dictionary = shapes[s]
+			var base: int = sh.base
+			for r in N - sh.h + 1:
+				for c in N - sh.w + 1:
+					var m: int = base << (r * N + c)
+					if b1 & m:
+						continue
+					var fl := full_lines(b1 | m)
+					if fl[1] > 0 and ((b1 | m) & ~int(fl[0])) == 0:
+						found.append([f[1], s])
+		if not found.is_empty():
+			return {"s": found[randi() % found.size()], "board": 0}
+	return {}
+
+
 ## «Джекпот»: 1–3 фигуры, после которых можно сразу снять 3+ линии.
 ## Возвращает {s: [номера фигур по порядку], board} или {}.
 static func find_jackpot(b: int) -> Dictionary:
@@ -305,7 +355,15 @@ static func smart_set(b0: int, gen: Dictionary) -> Array:
 	var chosen := []
 	var used := {}
 	var chance := minf(0.9, 0.3 + gen.since * 0.2)
-	if randf() < chance:
+	# Поле почти пустое — помогаем очистить его целиком (это важнее «джекпота»)
+	if ease and randf() < PERFECT_CHANCE:
+		var pf := find_perfect(b0)
+		if not pf.is_empty():
+			chosen.append_array(pf.s)
+			for s in pf.s:
+				used[s] = true
+			b = 0
+	if chosen.is_empty() and randf() < chance:
 		var j := find_jackpot(b0)
 		if not j.is_empty():
 			chosen.append_array(j.s)

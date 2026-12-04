@@ -918,7 +918,7 @@ func place(i: int, p: Dictionary, r: int, c: int) -> void:
 		if perfect:
 			later(0.5, func():
 				Audio.sfx("perfect")
-				float_text(tr("Чистое поле!"), "+%d" % Scoring.PERFECT if mode != "arcade" else "✨", 4, true))
+				float_text(tr("Чистое поле!"), (tr("+%d · комбо +%d") % [Scoring.PERFECT, Scoring.PERFECT_COMBO]) if mode != "arcade" else "✨", 4, true))
 		if n >= 2 or perfect:
 			board_view.shake((2 + n * 2) * 1.8)
 		# 3 и больше линий за один ход — блоки переходят на следующий стиль из открытых у игрока.
@@ -1752,16 +1752,17 @@ class ComboPill extends Control:
 		var fs := 26
 		var txt := tr("Комбо ×%d") % combo
 		var tw := f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var w := tw + 3 * 22 + 46
+		var dots := Scoring.COMBO_GRACE
+		var w := tw + dots * 18 + 46
 		var r := Rect2(-w / 2, -22, w, 44)
 		var hot := left <= 1   # последний ход, чтобы продлить серию
 		Skins.rrect(self, r, Color(0.05, 0.06, 0.16, 0.92), 22)
 		draw_string(f, Vector2(r.position.x + 18, 9), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BB.C_GOLD)
-		for k in 3:
+		for k in dots:
 			var c := Color(1, 1, 1, 0.22)
 			if k < left:
 				c = Color("ff6b5e") if hot else BB.C_GREEN
-			draw_circle(Vector2(r.position.x + 18 + tw + 22 + k * 22, 0), 7, c)
+			draw_circle(Vector2(r.position.x + 18 + tw + 20 + k * 18, 0), 6, c)
 
 
 # ---------- Продолжение партии «Классики» ----------
