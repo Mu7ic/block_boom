@@ -92,7 +92,7 @@ const MOVE_BURST = 4;                // столько ходов может п�
 const DAILY_MAX_SCORE = 6000000;
 const DAILY_MIN_GAP = 8000;          // результат вызова дня — не чаще раза в 8 секунд
 // Как в scripts/scoring.gd. cell — потолок: в игре клетка даёт 1 очко, в сборках до 1.26 давала 10
-const SCORE = { cell: 10, line: 100, mult: 5, perfectMult: 10, perfect: 3000, perfectCombo: 5, grace: 5 };
+const SCORE = { cell: 10, line: 100, mult: 5, perfectMult: 10, perfect: 3000, perfectCombo: 5, grace: 3 };
 
 const pairRated = {};    // день → { 'idA|idB': число рейтинговых боёв }
 const sameNetRated = {}; // день → { id: число рейтинговых боёв с соперником из своей сети }

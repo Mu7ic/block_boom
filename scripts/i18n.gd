@@ -34,7 +34,7 @@ const EN := {
 	"Перетаскивай фигуры": "Drag the pieces",
 	"Бери фигуру снизу и ставь на поле. Хватать можно за любое место вокруг фигуры.": "Take a piece from the bottom and drop it on the board. You can grab anywhere around the piece.",
 	"Собирай линии": "Clear lines",
-	"Заполни строку или столбец целиком — они исчезнут и дадут очки. Каждая убранная линия прибавляет к комбо единицу — несколько линий за ход считаются все. Комбо не сгорает, пока между линиями не больше четырёх ходов. Очисти поле целиком — комбо вырастет сразу на 5.": "Fill a whole row or column and it disappears for points. Every cleared line adds one to your combo — several lines in one move all count. The combo stays alive as long as you clear within five moves. Clear the whole board and the combo jumps by 5 at once.",
+	"Заполни строку или столбец целиком — они исчезнут и дадут очки. Каждая убранная линия прибавляет к комбо единицу — несколько линий за ход считаются все. Комбо не сгорает, пока между линиями не больше двух ходов. Очисти поле целиком — комбо вырастет сразу на 5.": "Fill a whole row or column and it disappears for points. Every cleared line adds one to your combo — several lines in one move all count. The combo stays alive as long as you clear within three moves. Clear the whole board and the combo jumps by 5 at once.",
 	"Несколько линий сразу": "Several lines at once",
 	"Чем больше линий за один ход, тем больше очков. 3 и больше — блоки меняют стиль на следующий из твоей коллекции. Новые стили — в сундуках и за уровни.": "The more lines in one move, the more points. 3 or more switch your blocks to the next style in your collection. New styles come from chests and levels.",
 	"Четыре режима": "Game modes",
