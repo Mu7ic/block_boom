@@ -85,7 +85,7 @@ func _check_combo_rules() -> void:
 	var st := Scoring.new()
 	st.add(4, 1, false)
 	var r1 := st.add(4, 1, true)
-	check(st.combo == 2 + Scoring.PERFECT_COMBO and r1.gained == 4 * Scoring.PER_CELL + Scoring.PER_LINE * st.combo + Scoring.PERFECT,
+	check(st.combo == 2 + Scoring.PERFECT_COMBO and r1.gained == 4 * Scoring.PER_CELL + Scoring.PER_LINE * st.combo * Scoring.PERFECT_MULT + Scoring.PERFECT,
 		"combo: a cleared board adds %d to the streak at once (combo %d, +%d)" % [Scoring.PERFECT_COMBO, st.combo, r1.gained])
 	for k in Scoring.COMBO_GRACE - 1:
 		st.add(1, 0, false)

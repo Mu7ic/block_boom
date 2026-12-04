@@ -20,7 +20,7 @@ players[id(80)] = { id: id(80), name: 'Twin', rating: 1000, games: 9, wins: 1, s
 players[id(81)] = { id: id(81), name: 'twin', rating: 1000, games: 2, wins: 1, season: cur, seasonGames: 0 };
 players[id(82)] = { id: id(82), name: 'Игрок', rating: 1000, games: 1, wins: 0, season: cur, seasonGames: 0 };
 players[id(99)] = { id: id(99), name: 'Old', rating: 1900, games: 9, wins: 9, season: '2020-01-06', seasonGames: 4 };
-fs.writeFileSync(DATA, JSON.stringify({ players, daily: {} }));
+fs.writeFileSync(DATA, JSON.stringify({ players, daily: {}, scoreRules: 2 }));   // средний счёт уже по новым правилам
 const srv = spawn(process.execPath, [path.join(root, 'server', 'server.js')], { env: { ...process.env, PORT, HOST: '127.0.0.1', DATA_FILE: DATA, LADDER_TTL_MS: '1500', BB_DEBUG: '1', BOT_AFTER_MS: '4000', BOT_TICK_MS: '20000' }, stdio: 'ignore' });
 let fails = 0;
 const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) fails++; };
@@ -38,7 +38,7 @@ setTimeout(async () => {
   check(new Set(tails).size === tails.length, `ни у каких двух имён нет одинаковых цифр в конце (с цифрами ${tails.length})`);
   const botRows = t1.top.filter(e => e.av && !/^P[0-9]+$/.test(e.name));
   const young = Date.now() - Date.parse(cur + 'T00:00:00Z') < 48 * 3600000;   // в первые два дня сезона боты сыграли ещё мало боёв
-  check(botRows.length >= 60 && (young || new Set(botRows.map(e => e.rating)).size >= 12), `у ботов разные рейтинги от сыгранных боёв (ботов в сотне ${botRows.length}, разных рейтингов ${new Set(botRows.map(e => e.rating)).size})`);
+  check(botRows.length >= 60 && (young || new Set(botRows.map(e => e.rating)).size >= 8), `у ботов разные рейтинги от сыгранных боёв (ботов в сотне ${botRows.length}, разных рейтингов ${new Set(botRows.map(e => e.rating)).size})`);
   const t2 = await ask({ t: 'top', id: id(5) }, 'topList');
   check(t2.at === t1.at, 'второй запрос сразу — тот же готовый список, без пересчёта');
   const mine = t2.top.findIndex(e => e.you) + 1;

@@ -1,15 +1,19 @@
 class_name Scoring
 extends RefCounted
 ## Очки «Классики», вызова дня и боёв — одна формула для игрока, бота и симуляции.
-##   фигура:      10 за клетку
+##   фигура:      1 за клетку
 ##   линии:       100 · n·(n+1)/2  → 1 линия 100, 2 — 300, 3 — 600, 4 — 1000
+##   множитель:   очки линий умножаются на серию и ещё на LINE_MULT (×5),
+##                а если после хода поле пустое — на PERFECT_MULT (×10)
 ##   серия:       каждая очищенная линия прибавляет к серии единицу (три линии разом — сразу +3),
 ##                а серия умножает очки линий: ×1, ×2, ×3…
 ##                серия не рвётся, пока между очищениями не больше COMBO_GRACE ходов без линий
 ##   чистое поле: +3000 и сразу +PERFECT_COMBO к серии (она уже умножает очки этого хода)
 
-const PER_CELL := 10
+const PER_CELL := 1
 const PER_LINE := 100
+const LINE_MULT := 5       ## множитель очков хода с линией
+const PERFECT_MULT := 10   ## он же, если ход очистил поле целиком
 const PERFECT := 3000
 const PERFECT_COMBO := 5    ## на сколько вырастает серия за полностью очищенное поле
 const COMBO_GRACE := 5      ## сколько ходов подряд без линий можно сделать, не потеряв серию
@@ -30,7 +34,7 @@ func add(cells: int, n: int, perfect: bool) -> Dictionary:
 			combo += PERFECT_COMBO
 		miss = 0
 		max_combo = maxi(max_combo, combo)
-		bonus = line_points(n) * combo
+		bonus = line_points(n) * combo * (PERFECT_MULT if perfect else LINE_MULT)
 		if perfect:
 			bonus += PERFECT
 		gained += bonus

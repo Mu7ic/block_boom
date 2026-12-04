@@ -87,10 +87,12 @@ const MAX_NEW_IDS_PER_IP_DAY = Number(process.env.MAX_NEW_IDS_PER_IP_DAY) || 20;
 const MIN_MOVE_MS = 150;             // в среднем быстрее человек фигуры не ставит
 const MOVE_BURST = 4;                // столько ходов может прийти подряд без паузы
 // Потолок результата вызова дня. По симуляции (tools/classic_sim.gd) сильный игрок набирает там
-// до 56 тысяч: фигуры случайные и партии короткие. 400 тысяч — запас в семь раз.
-const DAILY_MAX_SCORE = 400000;
+// до 920 тысяч (правила 1.26: линии ×5, чистое поле ×10): фигуры случайные и партии короткие.
+// 6 миллионов — запас примерно в семь раз.
+const DAILY_MAX_SCORE = 6000000;
 const DAILY_MIN_GAP = 8000;          // результат вызова дня — не чаще раза в 8 секунд
-const SCORE = { cell: 10, line: 100, perfect: 3000, perfectCombo: 5, grace: 5 };   // как в scripts/scoring.gd
+// Как в scripts/scoring.gd. cell — потолок: в игре клетка даёт 1 очко, в сборках до 1.26 давала 10
+const SCORE = { cell: 10, line: 100, mult: 5, perfectMult: 10, perfect: 3000, perfectCombo: 5, grace: 5 };
 
 const pairRated = {};    // день → { 'idA|idB': число рейтинговых боёв }
 const sameNetRated = {}; // день → { id: число рейтинговых боёв с соперником из своей сети }
@@ -153,7 +155,7 @@ function checkMove(st, m, now) {
   if (!ok) { st.combo = 0; st.miss = 0; return gain === 0; }
   // серия растёт на число очищенных линий — как в игре (scripts/scoring.gd)
   if (n > 0) { st.combo += n + (cnt === 0 ? SCORE.perfectCombo : 0); st.miss = 0; } else if (++st.miss >= SCORE.grace) st.combo = 0;
-  const max = p * SCORE.cell + (n > 0 ? SCORE.line * n * (n + 1) / 2 * st.combo + (cnt === 0 ? SCORE.perfect : 0) : 0);
+  const max = p * SCORE.cell + (n > 0 ? SCORE.line * n * (n + 1) / 2 * st.combo * (cnt === 0 ? SCORE.perfectMult : SCORE.mult) + (cnt === 0 ? SCORE.perfect : 0) : 0);
   st.score += Math.min(gain, max);
   return gain <= max;
 }
@@ -707,7 +709,7 @@ function inviteRoom(ws) {
 // (bot.target), поэтому подделать исход боя с ботом из игры нельзя.
 const BOT_AFTER_MS = Number(process.env.BOT_AFTER_MS) || 10000;
 const NEWBIE_GAMES = 20;             // до стольких боёв игрок считается новичком
-const BOT_START_AVG = 9000;          // счёт, от которого считаем силу бота, пока у игрока нет своих боёв
+const BOT_START_AVG = 40000;         // счёт, от которого считаем силу бота, пока у игрока нет своих боёв
 // Ники ботов составлены вручную и все разные: без общих приставок и повторяющихся цифр,
 // иначе в таблице лучших боты узнаются с первого взгляда. Каждому боту таблицы — свой ник.
 const BOT_NAMES = [
@@ -1185,6 +1187,13 @@ setInterval(() => {
 }, 25000);
 
 if (!process.env.STATS_KEY) saveDb();   // ключ статистики создан при первом запуске — сохраняем
+// Правила очков 1.26 (линии ×5): средний счёт игроков пересчитываем один раз, иначе боты,
+// чья сила считается от него, первые бои были бы впятеро слабее игрока
+if (db.scoreRules !== 2) {
+  for (const p of Object.values(db.players)) if (p.avg) p.avg = Math.round(p.avg * 4);
+  db.scoreRules = 2;
+  saveDb();
+}
 indexNames();                            // ники: заняты ботами и игроками, повторы убраны
 simBots();                               // боты догоняют время, пока сервер был выключен
 setInterval(simBots, BOT_TICK);
