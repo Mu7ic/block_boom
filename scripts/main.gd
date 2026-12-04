@@ -79,6 +79,9 @@ var mis_box: VBoxContainer
 var keys_l: Label
 var chest_btn: Button
 var reward_l: Label
+var reward_root: Control      ## экран награды из сундука (поверх заданий)
+var _reward: Dictionary = {}  ## что сейчас показано на экране награды
+var _reward_at := 0           ## когда экран открылся, мс — первое касание не должно его сразу закрыть
 var renew_l: Label
 var eff_grid: GridContainer
 # уровни / коллекция
@@ -188,6 +191,7 @@ func _ready() -> void:
 		toast(txt)
 		Audio.sfx("record"))
 	_build_login()
+	_build_reward()
 	show_screen("splash")
 
 
@@ -283,7 +287,9 @@ func _go_back() -> void:
 	if t - _back_at < 350:
 		return
 	_back_at = t
-	if login_root.visible:
+	if reward_root.visible:
+		close_reward()
+	elif login_root.visible:
 		login_root.visible = false
 	elif tut_root.visible:
 		_close_tutorial()
@@ -1215,22 +1221,124 @@ func open_chest() -> void:
 		fx.burst(c, BB.COLORS[k], 6, k * 0.04, "confetti")
 	Audio.sfx("skin")
 	Audio.buzz([30, 40, 80])
-	match r.kind:
-		"skin":
-			reward_l.text = tr("Новый стиль блоков: %s! 🎨") % tr(r.name)
-		"effect":
-			reward_l.text = tr("Новый эффект: %s! ✨\nВыбери его в коллекции") % tr(r.name)
-		"theme":
-			reward_l.text = tr("Новый фон: %s! 🖼\nВыбери его в коллекции") % tr(r.name)
-		"board":
-			reward_l.text = tr("Новый фон поля: %s! 🎮\nВыбери его в коллекции") % tr(r.name)
-		_:
-			reward_l.text = tr("Ты уже собрал всё! 🏆")
-	if r.get("rare", false):
-		reward_l.text = tr("✨ Редкая награда! ✨") + "\n" + reward_l.text
-		for k in 8:
-			fx.burst(c, BB.C_GOLD, 8, 0.3 + k * 0.05, "stars")
+	reward_l.text = ""
+	if r.kind == "":
+		reward_l.text = tr("Ты уже собрал всё! 🏆")
+	else:
+		show_reward(r)       # награду показываем значком на отдельном экране, а не строкой текста
 	_update_chest()
+
+
+# ---------- Экран награды из сундука ----------
+func _build_reward() -> void:
+	reward_root = Control.new()
+	reward_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	reward_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	reward_root.visible = false
+	reward_root.z_index = 27
+	reward_root.gui_input.connect(func(e: InputEvent):
+		var tap: bool = (e is InputEventMouseButton and e.pressed) or (e is InputEventScreenTouch and e.pressed)
+		if tap and Time.get_ticks_msec() - _reward_at > 450:
+			close_reward())
+	add_child(reward_root)
+
+
+## Показать награду r = {kind, id, name, rare}: значок в лучах над сундуком, название и кнопка «Надеть»
+func show_reward(r: Dictionary) -> void:
+	for ch in reward_root.get_children():
+		ch.queue_free()
+	_reward = r
+	_reward_at = Time.get_ticks_msec()
+	var dim := ColorRect.new()
+	dim.color = Color(0.04, 0.04, 0.12, 0.92)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	reward_root.add_child(dim)
+	# Всё содержимое — в столбце 720×1000 по центру экрана
+	var box := Control.new()
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.offset_left = -360
+	box.offset_right = 360
+	box.offset_top = -500
+	box.offset_bottom = 500
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	reward_root.add_child(box)
+	var rare: bool = r.get("rare", false)
+	var center := Vector2(360, 300)
+	var rays := Widgets.RewardRays.new(rare)
+	rays.position = center
+	box.add_child(rays)
+	var icon := Widgets.RewardIcon.new(r)
+	icon.position = center - icon.size * 0.5
+	icon.pivot_offset = icon.size * 0.5
+	box.add_child(icon)
+	var caption: String = {"skin": "Новый стиль блоков", "effect": "Новый эффект", "theme": "Новый фон", "board": "Новый фон поля"}[r.kind]
+	var y := 480.0
+	if rare:
+		_reward_label(box, tr("✨ Редкая награда! ✨"), 64, 30, BB.C_GOLD, UI.F_BLACK)
+	_reward_label(box, tr(caption), y, 26, BB.C_GOLD, UI.F_BOLD)
+	_reward_label(box, tr(r.name), y + 38, 50, Color.WHITE, UI.F_BLACK)
+	var chest := _reward_label(box, "🎁", 610, 150, Color.WHITE, UI.F_REG)
+	chest.pivot_offset = Vector2(360, 190)
+	var use := UI.button("Надеть" if r.kind == "skin" else "Включить", BB.C_GOLD, BB.C_INK, 32, Vector2(440, 84))
+	use.position = Vector2(140, 840)
+	use.size = Vector2(440, 84)
+	use.pressed.connect(func():
+		use_reward()
+		close_reward())
+	box.add_child(use)
+	_reward_label(box, tr("Нажми в любом месте, чтобы закрыть"), 944, 22, Color(1, 1, 1, 0.5), UI.F_BOLD)
+	reward_root.visible = true
+	# Появление: сундук подпрыгивает, значок вылетает из него и встаёт в круг
+	reward_root.modulate.a = 0.0
+	icon.scale = Vector2.ONE * 0.15
+	icon.position.y += 380
+	var tw := reward_root.create_tween().set_parallel(true)
+	tw.tween_property(reward_root, "modulate:a", 1.0, 0.15)
+	tw.tween_property(icon, "position:y", center.y - icon.size.y * 0.5, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).set_delay(0.1)
+	tw.tween_property(icon, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).set_delay(0.1)
+	var ct := chest.create_tween()
+	ct.tween_property(chest, "scale", Vector2(1.18, 0.86), 0.1)
+	ct.tween_property(chest, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var at: Vector2 = box.get_global_rect().position + center
+	for k in 8:
+		fx.burst(at, BB.COLORS[k], 6, 0.45 + k * 0.03, "confetti")
+	if rare:
+		for k in 8:
+			fx.burst(at, BB.C_GOLD, 8, 0.6 + k * 0.05, "stars")
+
+
+func _reward_label(box: Control, text: String, y: float, size: int, col: Color, font: Font) -> Label:
+	var l := UI.label(text, size, col, font)
+	l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED   # текст уже переведён
+	l.position = Vector2(0, y)
+	l.size = Vector2(720, 0)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(l)
+	return l
+
+
+## Включить то, что выпало из сундука (кнопка на экране награды)
+func use_reward() -> void:
+	var r := _reward
+	match r.get("kind", ""):
+		"skin":
+			select_skin(BB.skin_index(r.id))
+		"effect":
+			Save.effect = r.id
+		"theme":
+			Save.bg_theme = r.id
+			queue_redraw()
+		"board":
+			Save.board_style = r.id
+	_coll_sig = ""           # страница коллекции пересоберётся с новым выбором
+	toast(tr("Выбрано: %s") % tr(r.get("name", "")))
+
+
+func close_reward() -> void:
+	reward_root.visible = false
+	for ch in reward_root.get_children():
+		ch.queue_free()
 
 
 # ---------- Друзья ----------

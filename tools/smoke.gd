@@ -309,7 +309,27 @@ func _run() -> void:
 	await wait(0.3)
 	main.open_chest()
 	check(Save.got().size() + Save.effects_got().size() + Save.themes_got().size() + Save.boards_got().size() == before + 1 and Missions.keys == 0, "missions: chest gives a reward")
-	await wait(0.4)
+	await wait(0.9)
+	check(main.reward_root.visible and not main.reward_l.text.contains(tr(str(main._reward.name))), "chest: reward is shown as an icon screen, not as text")
+	await shot("19_chest_reward")
+	# «Надеть» включает то, что выпало
+	main.use_reward()
+	var rw: Dictionary = main._reward
+	var on: bool = {"skin": BB.SKINS[Save.skin][0], "effect": Save.effect, "theme": Save.bg_theme, "board": Save.board_style}[rw.kind] == rw.id
+	check(on, "chest: the reward button turns the %s on (%s)" % [rw.kind, rw.id])
+	main.close_reward()
+	check(not main.reward_root.visible, "chest: reward screen closes")
+	# Значок есть для каждого вида награды
+	for kind in ["skin", "effect", "theme", "board"]:
+		var one: Array = Missions.chest_pool().filter(func(x): return x.kind == kind)
+		if one.is_empty():
+			continue
+		main.show_reward(one[0])
+		await wait(0.9)
+		check(main.reward_root.visible, "chest: reward screen for %s" % kind)
+		await shot("19_reward_%s" % kind)
+		main.close_reward()
+	await wait(0.2)
 	await shot("19_missions")
 
 	# Эффекты очистки

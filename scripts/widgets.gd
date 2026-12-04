@@ -165,6 +165,81 @@ class SkinPreview extends Control:
 
 
 ## Круглый переключатель (звук, музыка, вибрация): выключенный — бледный и перечёркнутый
+## Лучи за наградой из сундука: рисуются один раз и медленно вращаются
+class RewardRays extends Control:
+	var rare := false
+
+	func _init(r: bool) -> void:
+		rare = r
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _process(dt: float) -> void:
+		rotation += dt * 0.22
+
+	func _draw() -> void:
+		var col := Color(1, 0.85, 0.3, 0.16 if rare else 0.10)
+		for k in 14:
+			var a := TAU * k / 14.0
+			draw_colored_polygon(PackedVector2Array([Vector2.ZERO, Vector2.from_angle(a - 0.11) * 640, Vector2.from_angle(a + 0.11) * 640]), col)
+		for k in 5:
+			draw_circle(Vector2.ZERO, 250 - k * 36, Color(1, 0.85, 0.3, 0.05))
+
+
+## Значок награды из сундука в золотом круге: блоки стиля, эмодзи эффекта, фон или поле
+class RewardIcon extends Control:
+	const R := 150.0
+	var r: Dictionary
+
+	func _init(reward: Dictionary) -> void:
+		r = reward
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		size = Vector2.ONE * R * 2
+		match r.kind:
+			"skin":
+				var p := SkinPreview.new(BB.skin_index(r.id), false, 84)
+				p.position = Vector2.ONE * (R - (84 * 2 + 5) * 0.5)
+				add_child(p)
+			"effect":
+				var emoji := "✨"
+				for e in BB.EFFECTS:
+					if e[0] == r.id:
+						emoji = e[2]
+				var l := UI.label(emoji, 130)
+				l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+				l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+				add_child(l)
+
+	func _row(table: Array) -> Array:
+		for e in table:
+			if e[0] == r.id:
+				return e
+		return table[0]
+
+	func _draw() -> void:
+		var c := Vector2.ONE * R
+		draw_circle(c, R, Color("2b2a67"))
+		match r.kind:
+			"theme":
+				# Фон: круг с переливом его двух цветов
+				var th := _row(BB.THEMES)
+				var pts := PackedVector2Array()
+				var cols := PackedColorArray()
+				for k in 48:
+					var d := Vector2.from_angle(TAU * k / 48.0)
+					pts.append(c + d * (R - 22))
+					cols.append((th[2] as Color).lerp(th[3], clampf(0.5 + (d.x + d.y) * 0.5, 0.0, 1.0)))
+				draw_polygon(pts, cols)
+				draw_arc(c, R - 22, 0, TAU, 64, Color(1, 1, 1, 0.25), 3, true)
+			"board":
+				# Фон поля: кусочек поля 3×3 в его цветах
+				var bd := _row(BB.BOARDS)
+				Skins.rrect(self, Rect2(c - Vector2.ONE * 92, Vector2.ONE * 184), bd[2], 22)
+				for k in 9:
+					Skins.rrect(self, Rect2(c + Vector2(k % 3 - 1.5, k / 3 - 1.5) * 56 + Vector2.ONE * 4, Vector2.ONE * 48), bd[3], 10)
+		draw_arc(c, R, 0, TAU, 96, BB.C_GOLD, 5, true)
+
+
 class Toggle extends Button:
 	var on := true
 
