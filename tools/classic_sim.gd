@@ -82,14 +82,15 @@ func play(player: String, mode: String) -> Dictionary:
 			var cells: int = BB.SHAPES[left[bi]].cells.size()
 			var n := int(best.lines)
 			left.remove_at(bi)
+			var cleared: int = BBAI.popcount(b) + cells - BBAI.popcount(best.board)
 			b = best.board
 			moves += 1
-			st.add(cells, n, n > 0 and b == 0)
+			st.add(cells, n, n > 0 and b == 0, cleared)
 			prev += cells * Scoring.PER_CELL
 			if n > 0:
 				pc += 1
 				pm = 0
-				prev += Scoring.line_points(n) * pc + (Scoring.PERFECT if b == 0 else 0)
+				prev += Scoring.line_points(n) * pc + (3000 if b == 0 else 0)
 			else:
 				pm += 1
 				if pm >= Scoring.COMBO_GRACE:

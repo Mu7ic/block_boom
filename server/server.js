@@ -87,12 +87,15 @@ const MAX_NEW_IDS_PER_IP_DAY = Number(process.env.MAX_NEW_IDS_PER_IP_DAY) || 20;
 const MIN_MOVE_MS = 150;             // в среднем быстрее человек фигуры не ставит
 const MOVE_BURST = 4;                // столько ходов может прийти подряд без паузы
 // Потолок результата вызова дня. По симуляции (tools/classic_sim.gd) сильный игрок набирает там
-// до 920 тысяч (правила 1.26: линии ×5, чистое поле ×10): фигуры случайные и партии короткие.
-// 6 миллионов — запас примерно в семь раз.
-const DAILY_MAX_SCORE = 6000000;
+// до 15 тысяч (правила 1.28: 5 очков за убранную клетку × серия): фигуры случайные и партии короткие.
+// 400 тысяч — с большим запасом: столько же набирают сборки до 1.28 по прежним правилам.
+const DAILY_MAX_SCORE = 400000;
 const DAILY_MIN_GAP = 8000;          // результат вызова дня — не чаще раза в 8 секунд
 // Как в scripts/scoring.gd. cell — потолок: в игре клетка даёт 1 очко, в сборках до 1.26 давала 10
-const SCORE = { cell: 10, line: 100, mult: 5, perfectMult: 10, perfect: 3000, perfectCombo: 5, grace: 3 };
+const SCORE = { cell: 1, cleared: 5, clearedPerfect: 10, perfectCombo: 5, grace: 3 };
+// Правила сборок до 1.28 (клетка 10, линии 100·n(n+1)/2 × серия × 5 или × 10, чистое поле +3000).
+// Пока такие сборки ещё играют (APK с сайта), их ход тоже считается возможным; убрать, когда обновятся.
+const SCORE_OLD = { cell: 10, line: 100, mult: 5, perfectMult: 10, perfect: 3000 };
 
 const pairRated = {};    // день → { 'idA|idB': число рейтинговых боёв }
 const sameNetRated = {}; // день → { id: число рейтинговых боёв с соперником из своей сети }
@@ -155,7 +158,10 @@ function checkMove(st, m, now) {
   if (!ok) { st.combo = 0; st.miss = 0; return gain === 0; }
   // серия растёт на число очищенных линий — как в игре (scripts/scoring.gd)
   if (n > 0) { st.combo += n + (cnt === 0 ? SCORE.perfectCombo : 0); st.miss = 0; } else if (++st.miss >= SCORE.grace) st.combo = 0;
-  const max = p * SCORE.cell + (n > 0 ? SCORE.line * n * (n + 1) / 2 * st.combo * (cnt === 0 ? SCORE.perfectMult : SCORE.mult) + (cnt === 0 ? SCORE.perfect : 0) : 0);
+  // убранная клетка — 5 очков × серия (10, если поле очищено целиком); ряд из 8 при серии ×23 — 920
+  const maxNew = p * SCORE.cell + (n > 0 ? c * (cnt === 0 ? SCORE.clearedPerfect : SCORE.cleared) * st.combo : 0);
+  const maxOld = p * SCORE_OLD.cell + (n > 0 ? SCORE_OLD.line * n * (n + 1) / 2 * st.combo * (cnt === 0 ? SCORE_OLD.perfectMult : SCORE_OLD.mult) + (cnt === 0 ? SCORE_OLD.perfect : 0) : 0);
+  const max = Math.max(maxNew, maxOld);
   st.score += Math.min(gain, max);
   return gain <= max;
 }
@@ -709,7 +715,7 @@ function inviteRoom(ws) {
 // (bot.target), поэтому подделать исход боя с ботом из игры нельзя.
 const BOT_AFTER_MS = Number(process.env.BOT_AFTER_MS) || 10000;
 const NEWBIE_GAMES = 20;             // до стольких боёв игрок считается новичком
-const BOT_START_AVG = 40000;         // счёт, от которого считаем силу бота, пока у игрока нет своих боёв
+const BOT_START_AVG = 3000;          // счёт, от которого считаем силу бота, пока у игрока нет своих боёв
 // Ники ботов составлены вручную и все разные: без общих приставок и повторяющихся цифр,
 // иначе в таблице лучших боты узнаются с первого взгляда. Каждому боту таблицы — свой ник.
 const BOT_NAMES = [
@@ -777,7 +783,7 @@ function startBotRound(room) {
   // игроку с рейтингом ниже стартового — самый слабый соперник
   const k = bot.pity ? (p.rating < START_RATING ? rnd(0.3, 0.55) : rnd(0.4, 0.7)) : rnd(0.75, 1.05) + (bot.skill - 0.5) * 0.5;
   if (bot.idx !== undefined) bot.rating = db.bots[bot.idx].r;   // рейтинг бота на начало этого боя
-  bot.target = Math.max(600, Math.round((p.avg || BOT_START_AVG) * k / 10) * 10);
+  bot.target = Math.max(200, Math.round((p.avg || BOT_START_AVG) * k / 10) * 10);
   room.state = 'playing';
   room.rated = !room.friendly;          // вызов бота из списка друзей — без рейтинга
   room.check = new Map([[ws, { score: 0, claimed: 0, combo: 0, miss: 0, cnt: 0, at: Date.now(), tok: MOVE_BURST, bad: 0 }]]);
@@ -1187,11 +1193,13 @@ setInterval(() => {
 }, 25000);
 
 if (!process.env.STATS_KEY) saveDb();   // ключ статистики создан при первом запуске — сохраняем
-// Правила очков 1.26 (линии ×5): средний счёт игроков пересчитываем один раз, иначе боты,
-// чья сила считается от него, первые бои были бы впятеро слабее игрока
-if (db.scoreRules !== 2) {
-  for (const p of Object.values(db.players)) if (p.avg) p.avg = Math.round(p.avg * 4);
-  db.scoreRules = 2;
+// Правила очков менялись: 1.26 (линии ×5) и 1.28 (5 очков за убранную клетку × серия — счёт примерно
+// в 14 раз меньше, чем в 1.26). Средний счёт игроков пересчитываем один раз: от него считается сила
+// бота-соперника, и без пересчёта первые бои бот был бы в разы сильнее игрока.
+if (db.scoreRules !== 3) {
+  const k = db.scoreRules === 2 ? 1 / 14 : 4 / 14;
+  for (const p of Object.values(db.players)) if (p.avg) p.avg = Math.max(1, Math.round(p.avg * k));
+  db.scoreRules = 3;
   saveDb();
 }
 indexNames();                            // ники: заняты ботами и игроками, повторы убраны

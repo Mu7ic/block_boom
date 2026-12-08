@@ -185,7 +185,7 @@ const EN := {
 	"Продолжаем!": "Welcome back!",
 	"твоя партия сохранена": "your game was saved",
 	"Чистое поле!": "Board cleared!",
-	"+%d · комбо +%d": "+%d · combo +%d",
+	"очки ×2 · комбо +%d": "points ×2 · combo +%d",
 	"Новый стиль!": "New style!",
 	"Смена стиля!": "Style switch!",
 	"стиль блоков": "a block style",

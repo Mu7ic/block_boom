@@ -873,7 +873,7 @@ func place(i: int, p: Dictionary, r: int, c: int) -> void:
 					bomb_boom = true
 					fx.burst(board_view.cell_center_global(idx), BB.BOMB, 26, 0.0, "sparks")
 	var perfect := n > 0 and bits(board) == 0
-	var res := scoring.add(p.cells.size(), n, perfect and mode != "arcade")
+	var res := scoring.add(p.cells.size(), n, perfect and mode != "arcade", cleared.size())
 	var gained: int = res.gained
 	combo = res.combo
 	_update_combo()
@@ -899,7 +899,7 @@ func place(i: int, p: Dictionary, r: int, c: int) -> void:
 		Audio.buzz([30, 40, 80] if n >= 3 else 25)
 		if n >= 3:
 			Audio.sfx("mega")
-		var bonus: int = res.bonus - (Scoring.PERFECT if perfect and mode != "arcade" else 0)
+		var bonus: int = res.bonus
 		var praise := tr("Невероятно!") if n >= 4 else (tr("Отлично!") if n == 3 else (tr("Хорошо!") if n == 2 else ""))
 		var sub: Array[String] = []
 		if mode != "arcade" and praise != "":
@@ -918,7 +918,7 @@ func place(i: int, p: Dictionary, r: int, c: int) -> void:
 		if perfect:
 			later(0.5, func():
 				Audio.sfx("perfect")
-				float_text(tr("Чистое поле!"), (tr("+%d · комбо +%d") % [Scoring.PERFECT, Scoring.PERFECT_COMBO]) if mode != "arcade" else "✨", 4, true))
+				float_text(tr("Чистое поле!"), (tr("очки ×2 · комбо +%d") % Scoring.PERFECT_COMBO) if mode != "arcade" else "✨", 4, true))
 		if n >= 2 or perfect:
 			board_view.shake((2 + n * 2) * 1.8)
 		# 3 и больше линий за один ход — блоки переходят на следующий стиль из открытых у игрока.
@@ -1213,7 +1213,7 @@ func apply_bot_move(mv: Dictionary) -> void:
 	for idx in cleared:
 		old[idx] = bot.board[idx]
 		bot.board[idx] = null
-	var gained: int = bot.sc.add(p.cells.size(), n, n > 0 and bits(bot.board) == 0).gained
+	var gained: int = bot.sc.add(p.cells.size(), n, n > 0 and bits(bot.board) == 0, cleared.size()).gained
 	if n > 0:
 		if n >= 3:
 			bot.gen.since = 0
