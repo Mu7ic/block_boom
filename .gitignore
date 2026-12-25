@@ -9,6 +9,7 @@ node_modules/
 
 # Данные сервера (рейтинги, таблицы дня)
 server/data.json
-server/data.json.tmp
+server/data.json.*
+server/backups/
 android/
 *.aab

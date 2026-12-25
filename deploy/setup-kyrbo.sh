@@ -12,6 +12,79 @@ CADDYFILE=/etc/caddy/Caddyfile
 
 step() { echo; echo "=== $* ==="; }
 
+# ---------- Обновление без потери данных ----------
+# Перед обновлением делается копия data.json; если новый сервер не ответил на /health,
+# возвращаются прежний код и прежние данные. Проверка этих функций: bash tools/deploy_test.sh
+PREV=""        # версия кода до обновления (пусто — первая установка)
+DATA_COPY=""   # копия data.json, сделанная перед обновлением
+
+# Скачать новый код; запомнить, какой был
+fetch_code() {
+  if [ -d "$DIR/.git" ]; then
+    PREV=$(git -C "$DIR" rev-parse HEAD)
+    git -C "$DIR" fetch origin
+    git -C "$DIR" checkout "$BRANCH"
+    git -C "$DIR" pull --ff-only origin "$BRANCH"
+  else
+    git clone -b "$BRANCH" "${REPO:-https://github.com/Mu7ic/block_boom.git}" "$DIR"
+  fi
+}
+
+# Копия data.json перед обновлением: server/backups/deploy-<время>.json, хранятся последние 5
+backup_data() {
+  [ -f "$DIR/server/data.json" ] || { echo "data.json ещё нет — копировать нечего"; return 0; }
+  mkdir -p "$DIR/server/backups"
+  DATA_COPY="$DIR/server/backups/deploy-$(date +%Y%m%d-%H%M%S).json"
+  cp -p "$DIR/server/data.json" "$DATA_COPY"
+  ls -1t "$DIR/server/backups"/deploy-*.json | tail -n +6 | while read -r old; do rm -f "$old"; done
+  echo "Копия данных: $DATA_COPY ($(du -h "$DATA_COPY" | cut -f1))"
+}
+
+# Сервер отвечает на /health? Ждём до 20 секунд
+health_ok() {
+  local i
+  for i in $(seq 1 "${HEALTH_TRIES:-14}"); do
+    curl -fsS -m 3 "http://$UPSTREAM/health" >/dev/null 2>&1 && return 0
+    sleep "${HEALTH_PAUSE:-1.5}"
+  done
+  return 1
+}
+
+# Остановить сервис (он дописывает данные), сделать копию, запустить новый код и проверить его.
+# Не ответил — вернуть прежний код и данные из копии. Возвращает 1, если обновление не удалось.
+restart_checked() {
+  systemctl stop blockboom 2>/dev/null || true
+  backup_data
+  systemctl start blockboom
+  if health_ok; then
+    curl -fsS -m 3 "http://$UPSTREAM/health" && echo
+    return 0
+  fi
+  echo "НОВЫЙ СЕРВЕР НЕ ОТВЕТИЛ на http://$UPSTREAM/health. Последние строки журнала:"
+  journalctl -u blockboom -n 20 --no-pager 2>/dev/null || true
+  if [ -z "$PREV" ] || [ "$PREV" = "$(git -C "$DIR" rev-parse HEAD)" ]; then
+    echo "Откатывать не на что: код не менялся (или это первая установка). Данные не тронуты."
+    return 1
+  fi
+  echo "Возвращаю прежнюю версию $PREV"
+  systemctl stop blockboom 2>/dev/null || true
+  if [ -n "$DATA_COPY" ]; then
+    # новый сервер мог успеть изменить данные — его файл оставляем рядом, на место кладём копию
+    [ -f "$DIR/server/data.json" ] && mv -f "$DIR/server/data.json" "$DIR/server/data.json.failed-$(date +%Y%m%d-%H%M%S)"
+    cp -p "$DATA_COPY" "$DIR/server/data.json"
+  fi
+  git -C "$DIR" checkout -q "$PREV"
+  (cd "$DIR/server" && npm install --omit=dev --no-audit --no-fund >/dev/null)
+  chown -R blockboom:blockboom "$DIR/server"
+  systemctl start blockboom
+  if health_ok; then echo "ОТКАТ ВЫПОЛНЕН: работает прежняя версия, данные — из копии перед обновлением."
+  else echo "После отката сервер тоже не отвечает — смотрите: journalctl -u blockboom -n 50. Копия данных: ${DATA_COPY:-нет}"; fi
+  return 1
+}
+
+# Тест подключает только функции выше (tools/deploy_test.sh)
+if [ "${SETUP_LIB:-}" = 1 ]; then return 0; fi
+
 if [ "$(id -u)" -ne 0 ]; then
   echo "Нужны права root. Запустите так:  curl -fsSL https://raw.githubusercontent.com/Mu7ic/block_boom/godot-port/deploy/setup-kyrbo.sh | sudo bash"
   exit 1
@@ -28,13 +101,7 @@ command -v git >/dev/null || apt-get install -y git
 node -v
 
 step "2/6 Код игры ($BRANCH)"
-if [ -d "$DIR/.git" ]; then
-  git -C "$DIR" fetch origin
-  git -C "$DIR" checkout "$BRANCH"
-  git -C "$DIR" pull --ff-only origin "$BRANCH"
-else
-  git clone -b "$BRANCH" https://github.com/Mu7ic/block_boom.git "$DIR"
-fi
+fetch_code
 
 step "3/6 Зависимости и APK"
 cd "$DIR/server"
@@ -84,9 +151,7 @@ mkdir -p /etc/systemd/system/blockboom.service.d
 printf '[Service]\nEnvironment=HOST=%s\n' "$LISTEN" > /etc/systemd/system/blockboom.service.d/host.conf
 systemctl daemon-reload
 systemctl enable blockboom >/dev/null
-systemctl restart blockboom
-sleep 2
-curl -fsS "http://$UPSTREAM/health" && echo
+restart_checked || exit 1
 if [ -n "${SUBNET:-}" ] && command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   ufw allow from "$SUBNET" to any port 8765 proto tcp >/dev/null && echo "ufw: разрешён доступ из $SUBNET"
 fi

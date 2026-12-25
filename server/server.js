@@ -39,20 +39,137 @@ const DAILY_TOP = 10;
 // ---------- Хранилище: профили (рейтинг) и таблицы дня ----------
 // Игрок опознаётся по случайному токену, который клиент создаёт сам и хранит у себя.
 // Токен никому не показывается: в таблицах только имена и очки.
-let db = { players: {}, daily: {}, act: {}, stats: {}, backups: {}, codes: {} };
-try { db = { players: {}, daily: {}, act: {}, stats: {}, backups: {}, codes: {}, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) }; } catch (e) { /* первый запуск */ }
-let saveTimer = null;
-function saveDb() {
-  if (saveTimer) return;
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    const tmp = DATA_FILE + '.tmp';
-    fs.writeFile(tmp, JSON.stringify(db), err => {
-      if (err) return console.error('data.json:', err.message);
-      fs.rename(tmp, DATA_FILE, e => { if (e) console.error('data.json:', e.message); });
-    });
-  }, 1000);
+// Файл пишется целиком: сначала во временный data.json.tmp, потом одним действием подменяет data.json,
+// так что data.json всегда цел. Раз в день рядом, в папке backups, остаётся копия; хранятся последние 7.
+const BACKUP_DIR = process.env.BACKUP_DIR || path.join(path.dirname(DATA_FILE), 'backups');
+const BACKUP_KEEP = 7;
+const SAVE_DELAY = 1000;             // изменения копятся секунду и пишутся одним разом
+const EMPTY_DB = () => ({ players: {}, daily: {}, act: {}, stats: {}, backups: {}, codes: {} });
+const copyName = day => path.join(BACKUP_DIR, `data-${day}.json`);
+const listCopies = () => {            // имена копий, от новой к старой
+  try { return fs.readdirSync(BACKUP_DIR).filter(f => /^data-\d{4}-\d\d-\d\d\.json$/.test(f)).sort().reverse(); } catch (e) { return []; }
+};
+// Прочитать базу из файла; ошибка — если файл не читается или в нём не база игроков
+function readDb(file) {
+  const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!d || typeof d !== 'object' || Array.isArray(d) || !d.players || typeof d.players !== 'object') throw new Error('в файле нет базы игроков');
+  return { ...EMPTY_DB(), ...d };
 }
+// Запуск. Файла и копий нет — первый запуск, пустая база. Файл не читается (или пропал, а копии есть) —
+// берём последнюю исправную копию, а повреждённый файл сохраняем рядом. Исправной копии нет —
+// не запускаемся: пустая база через секунду записалась бы поверх того, что ещё можно спасти.
+function loadDb() {
+  const exists = fs.existsSync(DATA_FILE);
+  let why = 'файл пропал';
+  if (exists) {
+    try { return readDb(DATA_FILE); } catch (e) { why = e.message; }
+  } else if (!listCopies().length) return EMPTY_DB();
+  for (const f of listCopies()) {
+    let d;
+    try { d = readDb(path.join(BACKUP_DIR, f)); } catch (e) { console.error(`data.json: копия ${f} тоже не читается (${e.message})`); continue; }
+    if (exists) {
+      const keep = `${DATA_FILE}.corrupt-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}`;
+      fs.copyFileSync(DATA_FILE, keep);
+      console.error(`data.json повреждён (${why}). Повреждённый файл сохранён как ${path.basename(keep)}, база взята из копии ${f}.`);
+    } else console.error(`data.json: ${why}, база взята из копии ${f}.`);
+    restored = true;
+    return d;
+  }
+  console.error(`data.json повреждён (${why}), исправной копии в папке ${path.basename(BACKUP_DIR)} нет. Сервер не запущен, файл не тронут.\n`
+    + 'Что делать: положите исправный data.json на место повреждённого; если данных не жалко — уберите повреждённый файл, и сервер начнёт с пустой базы.');
+  process.exit(78);                    // особый код: systemd с ним сервис не перезапускает (см. deploy/blockboom.service)
+}
+let restored = false;                // база поднята из копии — её надо сразу записать в data.json
+let db = loadDb();
+
+// ---------- Запись: строго по очереди ----------
+// saveDb() только помечает, что есть изменения. Пишет один «писатель»: новая запись начинается
+// не раньше, чем закончилась предыдущая, поэтому две записи никогда не делят один data.json.tmp.
+const SAVE_LOG = !!process.env.SAVE_LOG;                    // для проверок: писать о каждой записи
+const SAVE_SLOW_MS = Number(process.env.SAVE_SLOW_MS) || 0; // для проверок: «медленный диск»
+let saveTimer = null, dirty = false, writing = null, saveN = 0, stopping = false;
+function saveDb() {
+  dirty = true;
+  if (saveTimer || writing || stopping) return;
+  saveTimer = setTimeout(writeDb, SAVE_DELAY);
+}
+function writeDb() {
+  saveTimer = null;
+  if (writing || !dirty) return writing;
+  dirty = false;
+  const n = ++saveN, t0 = process.hrtime.bigint();
+  const json = JSON.stringify(db);
+  const packMs = Number(process.hrtime.bigint() - t0) / 1e6;
+  if (SAVE_LOG) console.log(`запись data.json: начало #${n}`);
+  const tmp = DATA_FILE + '.tmp';
+  writing = (async () => {
+    try {
+      const fh = await fs.promises.open(tmp, 'w');
+      try { await fh.writeFile(json); await fh.sync(); } finally { await fh.close(); }
+      if (SAVE_SLOW_MS) await new Promise(r => setTimeout(r, SAVE_SLOW_MS));
+      await fs.promises.rename(tmp, DATA_FILE);
+    } catch (e) {
+      dirty = true;                  // не записалось — попробуем ещё раз со следующей записью
+      console.error('data.json: запись не удалась:', e.message);
+    }
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    lastSave = { packMs: Math.round(packMs), ms: Math.round(ms), mb: +(json.length / 1e6).toFixed(1) };
+    if (SAVE_LOG) console.log(`запись data.json: конец #${n} (${lastSave.mb} МБ, упаковка ${lastSave.packMs} мс, всего ${lastSave.ms} мс)`);
+    else if (packMs > 250) console.warn(`data.json: упаковка базы заняла ${lastSave.packMs} мс (${lastSave.mb} МБ) — на это время сервер замирает`);
+    writing = null;
+    if (dirty && !stopping) saveTimer = setTimeout(writeDb, SAVE_DELAY);
+  })();
+  return writing;
+}
+let lastSave = null;                 // сколько длилась последняя запись — видно в /health
+
+// ---------- Копия раз в день ----------
+// Копируем уже записанный data.json (он всегда цел), в очередь с записями, чтобы не пересечься.
+let copying = false;
+async function dailyCopy() {
+  const day = new Date(Date.now()).toISOString().slice(0, 10);
+  if (copying || stopping || fs.existsSync(copyName(day))) return;
+  copying = true;
+  try {
+    while (writing) await writing;
+    if (dirty) { clearTimeout(saveTimer); await writeDb(); }   // в копию нового дня попадает всё, что уже изменилось
+    if (!fs.existsSync(DATA_FILE)) return;
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    await fs.promises.copyFile(DATA_FILE, copyName(day) + '.tmp');
+    await fs.promises.rename(copyName(day) + '.tmp', copyName(day));
+    for (const f of listCopies().slice(BACKUP_KEEP)) fs.unlinkSync(path.join(BACKUP_DIR, f));
+    console.log(`копия данных за ${day} сделана, хранится копий: ${listCopies().length}`);
+  } catch (e) {
+    console.error('data.json: копия не сделана:', e.message);
+  } finally { copying = false; }
+}
+if (restored) dirty = true;
+dailyCopy();
+setInterval(dailyCopy, Number(process.env.BACKUP_CHECK_MS) || 10 * 60 * 1000);
+
+// ---------- Остановка ----------
+// systemd останавливает сервис сигналом SIGTERM, Ctrl+C в консоли — SIGINT. Дожидаемся идущей записи,
+// дописываем последние изменения и только потом выходим.
+async function shutdown(sig) {
+  if (stopping) return;
+  stopping = true;
+  clearTimeout(saveTimer);
+  try {
+    while (writing) await writing;
+    if (dirty) {
+      fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(db));
+      fs.renameSync(DATA_FILE + '.tmp', DATA_FILE);
+      dirty = false;
+    }
+    console.log(`остановка (${sig}): данные записаны`);
+    process.exit(0);
+  } catch (e) {
+    console.error(`остановка (${sig}): данные НЕ записаны:`, e.message);
+    process.exit(1);
+  }
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 const validId = id => typeof id === 'string' && /^[a-f0-9]{16,64}$/.test(id);
 
 // ---------- Копия прогресса и код восстановления ----------
@@ -413,7 +530,7 @@ const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
   if (url === '/health') {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
-    res.end(`ok rooms=${rooms.size} players=${wss.clients.size} queue=${queue.length}`);
+    res.end(`ok rooms=${rooms.size} players=${wss.clients.size} queue=${queue.length}` + (lastSave ? ` save=${lastSave.ms}ms pack=${lastSave.packMs}ms size=${lastSave.mb}MB` : ''));
     return;
   }
   if (url.startsWith('/blockboom')) return serveSite(url, req, res);
