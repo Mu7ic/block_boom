@@ -50,6 +50,17 @@ var _emoji_t := 0.0
 var rec_bar: ProgressBar              ## полоска «до рекорда» под рекордом
 var _tok := 0
 var _bot_tok := 0
+# Обрыв связи в бою (сервер держит место игрока, см. HOLD_MS в server/server.js)
+const PING_EVERY := 2.0               ## в бою спрашиваем сервер «ты тут?» так часто
+const LINK_SILENCE := 6.0             ## столько секунд молчания сервера считаем обрывом
+const REJOIN_FOR := 30.0              ## столько секунд пробуем вернуться (сервер ждёт 20 и отвечает итогом)
+var link_lost := false                ## связи нет, идёт переподключение — ходить нельзя
+var _resync := false                  ## связь вернулась, досылаем серверу пропавшие ходы
+var _seq := 0                         ## номер последнего отправленного хода
+var _sent: Array = []                 ## все ходы этого боя по порядку — чтобы дослать после обрыва
+var _heard := 0.0                     ## когда сервер последний раз что-то прислал
+var _ping_t := 0.0
+var link_box: PanelContainer          ## плашка «Восстанавливаем связь…» поверх поля
 var _score_tw: Tween
 
 # ---------- Узлы ----------
@@ -145,6 +156,21 @@ func _ready() -> void:
 			Net.send({"t": "leave"})
 		main.show_screen("menu"))
 	ov_duel.right.pressed.connect(_on_rematch)
+
+	link_box = PanelContainer.new()
+	link_box.add_theme_stylebox_override("panel", UI.box(Color(0.08, 0.06, 0.2, 0.92), 28))
+	link_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	link_box.z_index = 30
+	link_box.visible = false
+	var ll := UI.label("Восстанавливаем связь…", 34, Color.WHITE, UI.F_BLACK)
+	ll.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var lm := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		lm.add_theme_constant_override("margin_" + side, 26)
+	lm.add_child(ll)
+	link_box.add_child(lm)
+	add_child(link_box)
+	Net.message.connect(func(_m: Dictionary): _heard = now())
 
 	resized.connect(_layout)
 
@@ -766,8 +792,13 @@ func _refresh_mute() -> void:
 
 
 # ---------- Перетаскивание ----------
+## Можно ли сейчас ходить: партия идёт и связь с сервером есть
+func can_move() -> bool:
+	return not finished and not link_lost and not _resync
+
+
 func _start_drag(i: int, gpos: Vector2) -> void:
-	if finished or pieces[i] == null:
+	if not can_move() or pieces[i] == null:
 		return
 	Audio.sfx("pick")
 	Audio.buzz(8)
@@ -821,7 +852,7 @@ func _end_drag() -> void:
 		return
 	var d := drag
 	drag = {}
-	if d.pos != null and not finished:
+	if d.pos != null and can_move():
 		fx.ghost = null
 		place(d.i, d.p, d.pos.x, d.pos.y)
 		return
@@ -1325,12 +1356,17 @@ func start_duel() -> void:
 func stop_duel() -> void:
 	duel = {}
 	_bot_tok += 1
+	link_lost = false
+	_resync = false
+	if link_box:
+		link_box.visible = false
 
 
 func _process(_dt: float) -> void:
 	if duel.is_empty():
 		return
 	if duel.get("online", false):
+		_link_watch()
 		if not duel.has("end_at"):
 			return
 		var t := maxi(0, ceili((duel.end_at - now())))
@@ -1343,11 +1379,7 @@ func _process(_dt: float) -> void:
 			if duel.has("sim"):
 				duel.sim.shown = duel.sim.target   # к концу боя счёт бота приходит к своему итогу
 				render_bot()
-			# Итог объявляет сервер; если он не ответит — считаем по своим данным
-			var tok := _bot_tok
-			later(4.5, func():
-				if tok == _bot_tok:
-					end_online(score, _opp_score(), ""))
+			_wait_result()
 	elif now() >= duel.next_tick:
 		duel.next_tick += 1.0
 		duel.time_left -= 1
@@ -1409,7 +1441,140 @@ func send_emoji(k: int) -> void:
 func send_state(ev := {}) -> void:
 	if mode != "online" or duel.is_empty():
 		return
-	Net.send(state_msg(ev))
+	# Ходы нумеруем и запоминаем: после обрыва досылаем те, что сервер не получил, — и он считает каждый один раз
+	_seq += 1
+	var m := state_msg(ev)
+	m.seq = _seq
+	_sent.append(m)
+	Net.send(m)
+
+
+## Время боя вышло: итог объявляет сервер; если он не ответит — считаем по своим данным.
+## Пока связи нет, не спешим: итог придёт при возврате (или станет поражением, если не вернулись).
+func _wait_result() -> void:
+	var tok := _bot_tok
+	later(4.5, func():
+		if tok != _bot_tok:
+			return
+		if link_lost or _resync:
+			_wait_result()
+		else:
+			end_online(score, _opp_score(), ""))
+
+
+# ---------- Обрыв связи в бою ----------
+## В бою раз в пару секунд спрашиваем сервер. Он молчит — значит, связь пропала, даже если
+## телефон этого ещё не заметил (так бывает при переходе с Wi-Fi на мобильную сеть).
+func _link_watch() -> void:
+	if not duel.has("hold") or link_lost:
+		return
+	if now() - _ping_t >= PING_EVERY:
+		_ping_t = now()
+		Net.send({"t": "ping"})
+	if now() - _heard > LINK_SILENCE:
+		Net.close()
+		_link_down()
+
+
+func _show_link(on: bool) -> void:
+	link_box.visible = on
+	if on:
+		link_box.reset_size()
+		link_box.global_position = board_center_global() - link_box.size * 0.5
+
+
+## Связь пропала посреди боя: ходить нельзя, пробуем вернуться в бой по своему id
+func _link_down() -> void:
+	if link_lost or mode != "online" or duel.is_empty():
+		return
+	link_lost = true
+	if not drag.is_empty():
+		_end_drag()                       # фигура в руке возвращается в слот
+	_show_link(true)
+	var tok := _bot_tok
+	var t0 := now()
+	while tok == _bot_tok and link_lost and now() - t0 < REJOIN_FOR:
+		var err: String = await Net.connect_to(Save.server)
+		if tok != _bot_tok or not link_lost:
+			return
+		if err == "":
+			_heard = now()
+			Net.send({"t": "rejoin", "id": Save.player_id, "ver": BB.BUILD})
+			# Ответ придёт в on_net: rejoined (играем дальше), end / oppLeft / rejoinNo (бой закончился без нас)
+			var t1 := now()
+			while tok == _bot_tok and link_lost and Net.is_open() and now() - t1 < 5.0:
+				await get_tree().process_frame
+			if tok != _bot_tok or not link_lost:
+				return
+			Net.close()
+		await get_tree().create_timer(1.0).timeout
+	if tok == _bot_tok and link_lost:
+		_link_failed({})
+
+
+## Вернулись в бой: сверяем время, поле соперника и досылаем ходы, которые сервер не получил
+func _link_back(m: Dictionary) -> void:
+	if not link_lost:
+		return
+	link_lost = false
+	_resync = true
+	_heard = now()
+	if duel.has("end_at"):
+		duel.end_at = now() + float(m.get("left", 0)) / 1000.0
+	if m.get("opp") is Dictionary and not duel.has("sim"):
+		apply_opp(m.opp)
+	bot_status.text = tr("переподключается…") if m.get("oppAway", false) else tr("играет")
+	var tok := _bot_tok
+	var got := int(m.get("seq", 0))
+	var first := true
+	for e in _sent.duplicate():
+		if int(e.seq) <= got:
+			continue
+		if not first:
+			# не чаще, чем сервер принимает ходы (см. MIN_MOVE_MS), иначе он сочтёт их слишком быстрыми
+			await get_tree().create_timer(0.2).timeout
+		first = false
+		if tok != _bot_tok or link_lost or not Net.is_open():
+			break
+		Net.send(e)
+	if tok != _bot_tok:
+		return
+	_resync = false
+	if not link_lost:
+		_show_link(false)
+
+
+## Вернуться не удалось (или сервер ответил, что бой закончился без нас)
+func _link_failed(m: Dictionary) -> void:
+	var you := int(m.get("you", score))
+	var them := int(m.get("them", _opp_score()))
+	match str(m.get("res", "")):
+		"score":                          # время боя вышло, пока связи не было, — итог по очкам
+			end_online(you, them, "", m)
+			ov_duel.right.visible = false
+			return
+		"win":
+			end_online(you, them, tr("Соперник вышел — победа! 🏆"), m)
+			return
+	var was_ranked := ranked and unranked_why == ""
+	stop_duel()
+	finished = true
+	_track_game(false)
+	main.clear_countdown()
+	bot_status.text = tr("бой окончен")
+	last_result = [you, them]
+	ov_duel.title.text = tr("Связь потеряна 📡")
+	_set_text(ov_duel, tr("Ты [b]%d[/b] : [b]%d[/b] %s") % [you, them, _esc(opp_name)])
+	_append_text(ov_duel, "
+[font_size=26]" + tr("Не удалось вернуться в бой — поражение") + "[/font_size]")
+	_rating_result(m)
+	if was_ranked and not m.has("rating"):
+		_append_text(ov_duel, "
+[font_size=24][color=#ffffffaa]" + tr("Рейтинг обновится, когда появится связь") + "[/color][/font_size]")
+	ov_duel.right.visible = false
+	later(0.4, func():
+		_show_overlay(ov_duel, "lose")
+		_result_sound(0, 1, false))
 
 
 ## Сообщение о своём поле — в том же формате, что у веб-версии
@@ -1515,6 +1680,11 @@ func start_online_match(m: Dictionary) -> void:
 	ov_duel.right.visible = true
 	var dur: float = float(m.get("duration", 180000)) / 1000.0
 	duel = {"online": true, "time_left": roundi(dur)}
+	_seq = 0
+	_sent = []
+	_heard = now()
+	if m.has("hold"):
+		duel.hold = true                  # сервер умеет держать место при обрыве (старый сервер — нет)
 	if sim is Dictionary:
 		duel.sim = {"target": maxi(0, int(sim.get("target", 0))), "shown": 0, "dur": dur}
 	update_timer()
@@ -1631,6 +1801,24 @@ func on_net(m: Dictionary) -> bool:
 		"end":
 			end_online(int(m.get("you", 0)), int(m.get("them", 0)), "", m)
 			return true
+		"pong":
+			return true
+		"rejoined":
+			_link_back(m)
+			return true
+		"rejoinNo":
+			if mode == "online" and not duel.is_empty() and link_lost:
+				_link_failed(m)
+			return true
+		"oppAway":
+			if mode == "online" and not duel.is_empty():
+				bot_status.text = tr("переподключается…")
+				main.toast(tr("Соперник переподключается"))
+			return true
+		"oppBack":
+			if mode == "online" and not duel.is_empty():
+				bot_status.text = tr("играет")
+			return true
 		"oppLeft":
 			if mode == "online" and not duel.is_empty():
 				end_online(score, _opp_score(), tr("Соперник вышел — победа! 🏆"), m)
@@ -1640,6 +1828,9 @@ func on_net(m: Dictionary) -> bool:
 				_append_text(ov_duel, "\n[font_size=26]" + tr("Соперник ушёл") + "[/font_size]")
 				return true
 		"closed":
+			if mode == "online" and not duel.is_empty() and duel.has("hold"):
+				_link_down()
+				return true
 			if mode == "online" and not duel.is_empty():
 				stop_duel()
 				finished = true

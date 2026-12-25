@@ -22,6 +22,9 @@ const COUNTDOWN = 3000;          // отсчёт «3-2-1» перед старт
 const DURATION = Number(process.env.DURATION_MS) || 180000; // длительность боя, мс (для тестов можно сократить)
 const GRACE = 1500;              // ждём запоздавшие ходы после конца, мс
 const WAIT_TTL = 15 * 60 * 1000; // комната без соперника живёт 15 минут
+// Обрыв связи в бою: столько сервер держит место игрока. Время боя при этом идёт. Вернулся — играет дальше,
+// не вернулся — поражение, как при выходе кнопкой.
+const HOLD_MS = Number(process.env.HOLD_MS) || 20000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const START_RATING = 1000;
 const DAILY_KEEP = 7;            // сколько дней хранить таблицы ежедневного вызова
@@ -548,8 +551,10 @@ function startMatch(room) {
   room.scores = new Map(room.players.map(p => [p, 0]));
   room.ready = new Set();
   room.endAt = Date.now() + COUNTDOWN + DURATION;
+  room.last = new Map();
   for (const p of room.players) {
-    send(p, { t: 'start', countdown: COUNTDOWN, duration: DURATION, opponent: other(room, p).name, ranked: room.rated, why, opp: other(room, p).av || undefined });
+    p.lastEnd = null;
+    send(p, { t: 'start', hold: HOLD_MS, countdown: COUNTDOWN, duration: DURATION, opponent: other(room, p).name, ranked: room.rated, why, opp: other(room, p).av || undefined });
   }
   room.endTimer = setTimeout(() => finish(room), COUNTDOWN + DURATION + GRACE);
 }
@@ -561,8 +566,10 @@ function finish(room) {
   const sa = room.scores.get(a) || 0, sb = room.scores.get(b) || 0;
   const ra = {}, rb = {};
   if (room.rated) { applyRating(a, b, sa > sb ? 1 : sa < sb ? 0 : 0.5, ra, rb, sa, sb); countRated(a, b); }
-  send(a, { t: 'end', you: sa, them: sb, ...ra });
-  send(b, { t: 'end', you: sb, them: sa, ...rb });
+  a.lastEnd = { t: 'end', you: sa, them: sb, ...ra };
+  b.lastEnd = { t: 'end', you: sb, them: sa, ...rb };
+  send(a, a.lastEnd);
+  send(b, b.lastEnd);
 }
 
 // Обновить рейтинг пары; в out-объекты кладём новый рейтинг и изменение для сообщений
@@ -812,7 +819,9 @@ function startBotRound(room) {
   room.scores = new Map([[ws, 0]]);
   room.ready = new Set();
   room.endAt = Date.now() + COUNTDOWN + DURATION;
-  send(ws, { t: 'start', countdown: COUNTDOWN, duration: DURATION, opponent: bot.name, ranked: room.rated, why: '', opp: bot.av,
+  room.last = new Map();
+  ws.lastEnd = null;
+  send(ws, { t: 'start', hold: HOLD_MS, countdown: COUNTDOWN, duration: DURATION, opponent: bot.name, ranked: room.rated, why: '', opp: bot.av,
     sim: { target: bot.target, skin: bot.skin, ...(process.env.BB_DEBUG ? { pity: !!bot.pity } : {}) } });
   room.endTimer = setTimeout(() => finishBot(room), COUNTDOWN + DURATION + GRACE);
   // Иногда бот присылает смайлик посреди боя
@@ -828,8 +837,9 @@ function finishBot(room, left = false) {
   const sa = room.scores.get(ws) || 0, sb = room.bot.target;
   const won = left ? false : sa > sb ? true : sa < sb ? false : null;
   if (!room.rated) {                    // товарищеский бой: рейтинг не меняется ни у кого
+    ws.lastEnd = left ? { t: 'rejoinNo', res: 'loss', you: sa, them: sb } : { t: 'end', you: sa, them: sb };
     if (!left) {
-      send(ws, { t: 'end', you: sa, them: sb });
+      send(ws, ws.lastEnd);
       room.botLeave = setTimeout(() => { if (room.state === 'ended') send(ws, { t: 'oppLeft' }); }, rnd(6000, 14000));
     }
     return;
@@ -845,8 +855,9 @@ function finishBot(room, left = false) {
     saveDb();
   }
   if (won === true && p.rating >= START_RATING) room.bot.pity = false;   // реванш: слабым бот остаётся, пока игрок ниже стартового
+  ws.lastEnd = left ? { t: 'rejoinNo', res: 'loss', you: sa, them: sb, rating: p.rating, delta } : { t: 'end', you: sa, them: sb, rating: p.rating, delta };
   if (left) return;
-  send(ws, { t: 'end', you: sa, them: sb, rating: p.rating, delta });
+  send(ws, ws.lastEnd);
   // Не дождавшись реванша, бот «уходит», как ушёл бы человек
   room.botLeave = setTimeout(() => { if (room.state === 'ended') send(ws, { t: 'oppLeft' }); }, rnd(6000, 14000));
 }
@@ -899,6 +910,8 @@ setInterval(() => { matchQueue(); botQueue(); }, 500);
 
 function leave(ws) {
   unqueue(ws);
+  clearTimeout(ws.holdTimer);
+  if (ws.gone && held.get(ws.pid) === ws) held.delete(ws.pid);
   const room = ws.room;
   if (!room) return;
   if (room.bot) {
@@ -914,7 +927,10 @@ function leave(ws) {
     if (room.state === 'playing') {
       clearTimeout(room.endTimer);
       room.state = 'ended';
-      if (room.rated) { applyRating(rest, ws, 1, msg, {}); countRated(rest, ws); }   // вышел из рейтингового боя — поражение
+      const lost = { t: 'rejoinNo', res: 'loss', you: room.scores.get(ws) || 0, them: room.scores.get(rest) || 0 };
+      if (room.rated) { applyRating(rest, ws, 1, msg, lost); countRated(rest, ws); }   // вышел из рейтингового боя — поражение
+      ws.lastEnd = lost;
+      rest.lastEnd = msg;              // соперник сам без связи — узнает о победе, когда вернётся
     }
     send(rest, msg);
   }
@@ -923,6 +939,81 @@ function leave(ws) {
     clearTimeout(room.waitTimer);
     rooms.delete(room.code);
   }
+}
+
+// ---------- Обрыв связи в бою ----------
+// Соединение пропало посреди боя — место игрока держим HOLD_MS: в комнате остаётся его старое соединение
+// с пометкой gone. Игра подключается заново и присылает rejoin с тем же секретным id — новое соединение
+// встаёт на место старого вместе со счётом, серией и полем. Время боя не останавливается.
+const held = new Map();      // id игрока → его соединение, пропавшее посреди боя
+const dropped = new Map();   // id игрока → итог боя, в который он не успел вернуться (отдаём при позднем rejoin)
+function drop(ws) {
+  const room = ws.room;
+  if (ws.gone) return;                 // close и error могут прийти оба — место уже держим
+  if (!room || room.state !== 'playing' || !validId(ws.pid)) return leave(ws);
+  unqueue(ws);
+  ws.gone = true;
+  held.set(ws.pid, ws);
+  ws.holdTimer = setTimeout(() => holdExpired(ws), HOLD_MS);
+  send(other(room, ws), { t: 'oppAway', ms: HOLD_MS });
+}
+function holdExpired(ws) {
+  const room = ws.room;
+  if (!room) return;
+  const opp = other(room, ws);
+  // Оба без связи и первый так и не вернулся — бой заканчивается по очкам, а не победой второго
+  if (room.state === 'playing' && !room.bot && opp && opp.gone) { clearTimeout(room.endTimer); finish(room); }
+  leave(ws);
+  if (ws.lastEnd) {
+    for (const [id, d] of dropped) if (Date.now() - d.at > 10 * 60 * 1000) dropped.delete(id);
+    const e = ws.lastEnd;
+    dropped.set(ws.pid, { at: Date.now(), msg: { ...e, t: 'rejoinNo', res: e.t === 'end' ? 'score' : e.t === 'oppLeft' ? 'win' : 'loss' } });
+  }
+}
+// Игрок начал что-то новое (поиск, комната) — прежний бой, из которого он выпал, для него закончен
+function dropHeld(id) {
+  const old = held.get(id);
+  if (old) holdExpired(old);
+}
+// Возврат в бой. Пускаем только по id игрока, который в этом бою был; чужой id получает отказ.
+function rejoin(ws, m) {
+  const id = m.id;
+  if (!validId(id) || ws.room) return send(ws, { t: 'rejoinNo' });
+  let old = held.get(id);
+  if (!old) {
+    // Сервер ещё не заметил обрыв (так бывает при смене Wi-Fi на мобильную сеть): игрок уже пришёл заново,
+    // а старое соединение числится живым. Новое соединение занимает его место.
+    for (const r of rooms.values()) {
+      if (r.state !== 'playing') continue;
+      const same = r.players.filter(p => p.pid === id);
+      if (same.length === 1) { old = same[0]; break; }
+    }
+    if (old) { old.gone = true; old.terminate(); }
+  }
+  if (!old || !old.room) {
+    const d = dropped.get(id);
+    dropped.delete(id);
+    return send(ws, d ? d.msg : { t: 'rejoinNo' });
+  }
+  const room = old.room;
+  clearTimeout(old.holdTimer);
+  held.delete(id);
+  old.room = null;
+  for (const k of ['pid', 'name', 'av', 'emojiAt', 'lastEnd']) ws[k] = old[k];
+  if (!ws.ver) ws.ver = old.ver;
+  ws.room = room;
+  room.players = room.players.map(p => (p === old ? ws : p));
+  for (const map of [room.check, room.scores, room.last]) {
+    if (map && map.has(old)) { map.set(ws, map.get(old)); map.delete(old); }
+  }
+  if (room.ready.delete(old)) room.ready.add(ws);
+  goOnline(ws, id);
+  const opp = other(room, ws);
+  if (room.state !== 'playing') return send(ws, ws.lastEnd || { t: 'rejoinNo' });   // бой кончился, пока связи не было
+  const st = room.check.get(ws);
+  send(ws, { t: 'rejoined', seq: st.seq || 0, score: st.score, combo: st.combo, miss: st.miss, cnt: st.cnt,
+    left: Math.max(0, room.endAt - Date.now()), opp: (opp && room.last.get(opp)) || undefined, oppAway: !!(opp && opp.gone) || undefined });
+  send(opp, { t: 'oppBack' });
 }
 
 wss.on('connection', (ws, req) => {
@@ -968,6 +1059,7 @@ wss.on('connection', (ws, req) => {
         const p = profile(m.id, cleanName(m.name), ws.ip);
         if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
         leave(ws);
+        dropHeld(m.id);
         ws.pid = m.id;
         goOnline(ws, m.id);
         ws.name = p.name;
@@ -1018,6 +1110,7 @@ wss.on('connection', (ws, req) => {
       case 'create': {
         if (needUpdate(ws, m)) return;
         leave(ws);
+        dropHeld(m.id);
         const code = newCode();
         const r = { code, players: [ws], state: 'waiting' };
         r.waitTimer = setTimeout(() => { if (r.state === 'waiting') { send(ws, { t: 'error', msg: 'Время ожидания вышло' }); leave(ws); } }, WAIT_TTL);
@@ -1036,6 +1129,7 @@ wss.on('connection', (ws, req) => {
         if (r.players.includes(ws)) return;
         if (r.players.length >= 2) return send(ws, { t: 'error', msg: 'В этой комнате уже играют' });
         leave(ws);
+        dropHeld(m.id);
         ws.name = roomName(m);
         ws.av = cleanAv(m.av);
         if (validId(m.id)) ws.pid = m.id;
@@ -1051,12 +1145,21 @@ wss.on('connection', (ws, req) => {
         // Счёт принимаем, только если ход возможен по правилам; иначе остаётся последний честный
         const st = room.check.get(ws);
         if (!st) return;
+        // Номер хода: после обрыва игра досылает ходы, которые сервер мог не получить.
+        // Уже принятый ход второй раз не считаем — иначе счёт игры и сервера разойдутся.
+        const seq = Math.floor(Number(m.seq)) || 0;
+        if (seq > 0) {
+          if (seq <= (st.seq || 0)) return;
+          st.seq = seq;
+        }
         if (!checkMove(st, m, Date.now())) {
           if (++st.bad === 1 || process.env.BB_DEBUG) console.warn(`подозрительный ход: ${ws.name} (${ws.ip}) счёт ${m.score} при ${st.score}, n=${m.n} placed=${(m.placed || []).length} cleared=${(m.cleared || []).length} combo=${st.combo} cnt=${st.cnt}`);
         }
         const score = st.score;
         room.scores.set(ws, score);
-        send(other(room, ws), { ...m, t: 'opp', score });
+        const fwd = { ...m, t: 'opp', score };
+        room.last.set(ws, { ...fwd, placed: undefined, cleared: undefined, n: 0, gained: 0, reset: undefined });   // поле без анимации хода — для вернувшегося соперника
+        send(other(room, ws), fwd);
         break;
       }
       case 'friends':
@@ -1086,6 +1189,7 @@ wss.on('connection', (ws, req) => {
         if (!p || Date.now() - (ws.inviteAt || 0) < 2500) return;
         ws.inviteAt = Date.now();
         if (needUpdate(ws, m)) return;
+        dropHeld(ws.pid);
         const key = friendKey(cleanName(m.name));
         if (!key || !(p.friends || []).includes(key)) return send(ws, { t: 'inviteNo', why: 'notFriend' });
         ws.name = p.name;
@@ -1202,6 +1306,14 @@ wss.on('connection', (ws, req) => {
         if (room.ready.size === 2) startMatch(room);
         break;
       }
+      case 'rejoin':
+        buildOf(ws, m);
+        rejoin(ws, m);
+        break;
+      case 'ping':
+        // Игра в бою проверяет связь: молчание сервера дольше нескольких секунд для неё — обрыв
+        send(ws, { t: 'pong' });
+        break;
       case 'leave':
       case 'cancel':
         leave(ws);
@@ -1209,8 +1321,8 @@ wss.on('connection', (ws, req) => {
     }
   });
 
-  ws.on('close', () => { leave(ws); goOffline(ws); });
-  ws.on('error', () => { leave(ws); goOffline(ws); });
+  ws.on('close', () => { drop(ws); goOffline(ws); });
+  ws.on('error', () => { drop(ws); goOffline(ws); });
 });
 
 // Пинг раз в 25 с: держит соединение через прокси и выкидывает «мёртвые» сокеты

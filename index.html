@@ -1957,6 +1957,12 @@ function onNet(m) {
       if (em) botFloat(em);
       break;
     }
+    case 'oppAway':   // у соперника пропала связь: сервер держит его место, время боя идёт
+      if (mode === 'online' && duel) $('botStatus').textContent = 'переподключается…';
+      break;
+    case 'oppBack':
+      if (mode === 'online' && duel) $('botStatus').textContent = 'играет';
+      break;
     case 'oppRematch':
       if ($('overDuel').style.display === 'flex')
         $('duelText').insertAdjacentHTML('beforeend', `<br><small>${oppName.replace(/[<>&]/g, '')} хочет реванш!</small>`);
