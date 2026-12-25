@@ -12,8 +12,14 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const net = require('net');
 const { WebSocketServer } = require('ws');
 
+// Только для проверок (tools/rating_test.js): сдвиг часов сервера, чтобы бой пришёлся на смену недели
+if (Number(process.env.CLOCK_SHIFT_MS)) {
+  const real = Date.now, shift = Number(process.env.CLOCK_SHIFT_MS);
+  Date.now = () => real() + shift;
+}
 const PORT = Number(process.env.PORT) || 8765;
 const HOST = process.env.HOST || '0.0.0.0';
 const GAME_FILE = path.join(__dirname, '..', 'index.html');
@@ -69,7 +75,7 @@ const normCode = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 function restoreAllowed(ip) {
   const now = Date.now();
   const t = (restoreTries.get(ip) || []).filter(x => now - x < 3600000);
-  if (t.length >= RESTORE_TRIES_PER_HOUR) { restoreTries.set(ip, t); return false; }
+  if (t.length >= RESTORE_TRIES_PER_HOUR) { restoreTries.set(ip, t); hit('restore'); return false; }
   t.push(now);
   restoreTries.set(ip, t);
   return true;
@@ -79,14 +85,22 @@ function restoreAllowed(ip) {
 // 1. Договорные бои: одна и та же пара разыгрывает рейтинг не больше PAIR_RATED_PER_DAY раз в день,
 //    а игрок с соперниками из своей сети (один IP: семья, два своих телефона) — не больше
 //    SAME_NET_RATED_PER_DAY раз в день. Дальше бои идут, но без рейтинга.
+//    У мобильных операторов один адрес делят сотни незнакомых людей. Адрес, с которого за день играло
+//    SHARED_NET_IDS и больше разных игроков, считаем общим: для него предел боёв «в своей сети» намного
+//    выше (SHARED_NET_RATED_PER_DAY), а от договорных боёв защищает предел на пару.
 // 2. Счёт: сервер ведёт серию комбо и число клеток на поле каждого игрока и не принимает ход,
 //    который даёт больше очков, чем возможно по правилам (см. checkMove).
 // 3. Частота: ограничены соединения и сообщения с одного IP, новые профили и результаты вызова дня.
 const PAIR_RATED_PER_DAY = 3;
 const SAME_NET_RATED_PER_DAY = 3;
-const MAX_CONN_PER_IP = Number(process.env.MAX_CONN_PER_IP) || 12;
+const SHARED_NET_IDS = 8;            // столько разных игроков за день с одного адреса — это уже не домашняя сеть
+const SHARED_NET_RATED_PER_DAY = 12;
+// Пределы на адрес рассчитаны на адрес мобильного оператора: десятки игроков сразу, сотни за день.
+// Они останавливают только поток с одной машины, а не людей.
+const MAX_CONN_PER_IP = Number(process.env.MAX_CONN_PER_IP) || 200;
+const MAX_NEW_IDS_PER_CONN = 3;      // одна игра создаёт один профиль; больше трёх с одного соединения — это скрипт
 const MAX_MSG_PER_10S = 80;          // сообщений с одного соединения за 10 секунд
-const MAX_NEW_IDS_PER_IP_DAY = Number(process.env.MAX_NEW_IDS_PER_IP_DAY) || 20;
+const MAX_NEW_IDS_PER_IP_DAY = Number(process.env.MAX_NEW_IDS_PER_IP_DAY) || 300;
 const MIN_MOVE_MS = 150;             // в среднем быстрее человек фигуры не ставит
 const MOVE_BURST = 4;                // столько ходов может прийти подряд без паузы
 // Потолок результата вызова дня — см. DAILY_MAX_SCORE ниже, рядом с правилами очков.
@@ -106,6 +120,36 @@ const UPDATE_MSG = 'Обнови игру · Update the game';   // старые
 // фигуры случайные и партии короткие. Потолок — вчетверо выше лучшей партии симуляции.
 const DAILY_MAX_SCORE = 200000;
 
+// ---------- Журнал: сколько раз за день сработал каждый предел ----------
+// Только счётчики, без адресов и id: по ним видно, не мешают ли пределы обычным игрокам
+// (например, людям с одного адреса мобильного оператора). Хранятся в базе 14 дней.
+const LIMIT_NAMES = {
+  conn: 'соединений с адреса', msgs: 'сообщений в 10 с', newIds: 'новых профилей с адреса', newIdsConn: 'новых профилей с соединения',
+  restore: 'попыток кода восстановления', pairLimit: 'боёв пары (без рейтинга)', sameNet: 'боёв в своей сети (без рейтинга)',
+  sharedNet: 'боёв на общем адресе (без рейтинга)',
+};
+function hit(name) {
+  const day = dayStr();
+  db.limits = db.limits || {};
+  const t = db.limits[day] || (db.limits[day] = {});
+  t[name] = (t[name] || 0) + 1;
+  for (const d of Object.keys(db.limits).sort().slice(0, -14)) delete db.limits[d];
+  saveDb();
+}
+const limitsLogged = {};             // день → что уже напечатано
+function logLimits() {
+  for (const day of [dayStr(Date.now() - 86400000), dayStr()]) {
+    const t = (db.limits || {})[day];
+    if (!t) continue;
+    const line = `пределы за ${day}: ` + Object.entries(t).map(([k, n]) => `${LIMIT_NAMES[k] || k} — ${n}`).join(', ');
+    if (limitsLogged[day] !== line) console.log(line);
+    limitsLogged[day] = line;
+  }
+  for (const d of Object.keys(limitsLogged)) if (d < dayStr(Date.now() - 86400000)) delete limitsLogged[d];
+}
+setInterval(logLimits, Number(process.env.LIMITS_LOG_MS) || 3600000);
+
+const netIds = {};       // день → { ip: { id: 1 } } — сколько разных игроков сегодня играло с адреса
 const pairRated = {};    // день → { 'idA|idB': число рейтинговых боёв }
 const sameNetRated = {}; // день → { id: число рейтинговых боёв с соперником из своей сети }
 const newIds = {};       // день → { ip: число новых профилей }
@@ -120,9 +164,23 @@ function bump(table, key) {
 const peek = (table, key) => (table[dayStr()] || {})[key] || 0;
 
 // Почему бой этой пары не идёт в рейтинг ('' — идёт)
+function seenOnNet(ws) {
+  if (!ws.ip || !ws.pid) return;
+  const day = dayStr();
+  for (const d of Object.keys(netIds)) if (d !== day) delete netIds[d];
+  const t = netIds[day] || (netIds[day] = {});
+  (t[ws.ip] || (t[ws.ip] = {}))[ws.pid] = 1;
+}
+const netSize = ip => Object.keys((netIds[dayStr()] || {})[ip] || {}).length;
 function unrankedWhy(a, b) {
-  if (peek(pairRated, pairKey(a, b)) >= PAIR_RATED_PER_DAY) return 'pairLimit';
-  if (a.ip && a.ip === b.ip && Math.max(peek(sameNetRated, a.pid), peek(sameNetRated, b.pid)) >= SAME_NET_RATED_PER_DAY) return 'sameNet';
+  if (peek(pairRated, pairKey(a, b)) >= PAIR_RATED_PER_DAY) { hit('pairLimit'); return 'pairLimit'; }
+  if (a.ip && a.ip === b.ip) {
+    const shared = netSize(a.ip) >= SHARED_NET_IDS;
+    if (Math.max(peek(sameNetRated, a.pid), peek(sameNetRated, b.pid)) >= (shared ? SHARED_NET_RATED_PER_DAY : SAME_NET_RATED_PER_DAY)) {
+      hit(shared ? 'sharedNet' : 'sameNet');
+      return 'sameNet';
+    }
+  }
   return '';
 }
 // Рейтинговый бой состоялся — учитываем его в дневных лимитах
@@ -132,10 +190,11 @@ function countRated(a, b) {
 }
 
 // Новый профиль с этого IP: false — лимит на сегодня исчерпан
-function allowNewId(ip) {
-  if (!ip) return true;
-  if (peek(newIds, ip) >= MAX_NEW_IDS_PER_IP_DAY) return false;
-  bump(newIds, ip);
+function allowNewId(ip, ws) {
+  if (ws && (ws.newIds || 0) >= MAX_NEW_IDS_PER_CONN) { hit('newIdsConn'); return false; }
+  if (ip && peek(newIds, ip) >= MAX_NEW_IDS_PER_IP_DAY) { hit('newIds'); return false; }
+  if (ws) ws.newIds = (ws.newIds || 0) + 1;
+  if (ip) bump(newIds, ip);
   return true;
 }
 
@@ -222,11 +281,11 @@ function indexNames() {
   if (fixed) saveDb();
 }
 
-function profile(id, name, ip) {
+function profile(id, name, ip, ws) {
   if (!validId(id)) return null;
   let p = db.players[id];
   if (!p) {
-    if (!allowNewId(ip)) return null;
+    if (!allowNewId(ip, ws)) return null;
     p = db.players[id] = { name: '', rating: START_RATING, games: 0, wins: 0 };
     saveDb();
   }
@@ -310,19 +369,23 @@ function settle(p, won, oppRating, score) {
   if (won === true) { d = points(p.rating, oppRating)[0]; p.wins++; p.lossStreak = 0; p.pityAt = 2 + (Math.random() < 0.5 ? 1 : 0); }
   else if (won === false) { d = points(oppRating, p.rating)[1]; p.lossStreak = (p.lossStreak || 0) + 1; }
   // Пол рейтинга: в ответе игроку — то, на сколько рейтинг изменился на самом деле
-  const was = p.rating;
+  const was = p.rating, full = d;
   p.rating = d < 0 ? Math.max(Math.min(was, RATING_FLOOR), was + d) : was + d;
   d = p.rating - was;
+  settle.floor = d !== full;           // поражение снято не полностью: рейтинг упёрся в минимум
   // Средний счёт игрока в боях — по нему подбирается сила бота-соперника
   if (score > 0) p.avg = p.avg ? Math.round(p.avg * 0.7 + score * 0.3) : score;
   saveDb();
   return d;
 }
 function rate(pa, pb, result, sa = 0, sb = 0) {   // result: 1 — победил a, 0 — b, 0.5 — ничья
+  // Бой мог начаться в одну неделю, а закончиться в следующую: сначала сброс сезона у обоих,
+  // потом сравниваем рейтинги — иначе «кто сильнее» считалось бы по рейтингу прошлой недели
+  rollSeason(pa); rollSeason(pb);
   const ra = pa.rating, rb = pb.rating;
-  const da = settle(pa, result === 0.5 ? null : result === 1, rb, sa);
-  const dbb = settle(pb, result === 0.5 ? null : result === 0, ra, sb);
-  return [da, dbb];
+  const da = settle(pa, result === 0.5 ? null : result === 1, rb, sa), fa = settle.floor;
+  const dbb = settle(pb, result === 0.5 ? null : result === 0, ra, sb), fb = settle.floor;
+  return [da, dbb, fa, fb];
 }
 
 // День в UTC, как у клиента: 2026-11-27
@@ -547,6 +610,8 @@ function startMatch(room) {
   // Рейтинговая комната может сыграть бой без рейтинга: одна сеть или лимит боёв этой пары на сегодня
   const why = room.ranked ? unrankedWhy(room.players[0], room.players[1]) : '';
   room.rated = !!room.ranked && !why;
+  // Бой по коду и вызов друга рейтинг не меняют никогда — игра пишет это ещё до отсчёта
+  const kind = room.ranked ? undefined : room.invite ? 'friend' : 'code';
   room.check = new Map(room.players.map(p => [p, { score: 0, claimed: 0, combo: 0, miss: 0, cnt: 0, at: Date.now(), tok: MOVE_BURST, bad: 0 }]));
   room.scores = new Map(room.players.map(p => [p, 0]));
   room.ready = new Set();
@@ -554,7 +619,7 @@ function startMatch(room) {
   room.last = new Map();
   for (const p of room.players) {
     p.lastEnd = null;
-    send(p, { t: 'start', hold: HOLD_MS, countdown: COUNTDOWN, duration: DURATION, opponent: other(room, p).name, ranked: room.rated, why, opp: other(room, p).av || undefined });
+    send(p, { t: 'start', hold: HOLD_MS, countdown: COUNTDOWN, duration: DURATION, opponent: other(room, p).name, ranked: room.rated, why, kind, opp: other(room, p).av || undefined });
   }
   room.endTimer = setTimeout(() => finish(room), COUNTDOWN + DURATION + GRACE);
 }
@@ -576,9 +641,10 @@ function finish(room) {
 function applyRating(a, b, result, outA, outB, sa = 0, sb = 0) {
   const pa = db.players[a.pid], pb = db.players[b.pid];
   if (!pa || !pb) return;
-  const [da, dbb] = rate(pa, pb, result, sa, sb);
-  Object.assign(outA, { rating: pa.rating, delta: da });
-  Object.assign(outB, { rating: pb.rating, delta: dbb });
+  const [da, dbb, fa, fb] = rate(pa, pb, result, sa, sb);
+  // floor — рейтинг уже на минимуме, поражение снято не полностью (игра пишет об этом вместо «+0»)
+  Object.assign(outA, { rating: pa.rating, delta: da, floor: fa || undefined });
+  Object.assign(outB, { rating: pb.rating, delta: dbb, floor: fb || undefined });
 }
 
 // ---------- Таблица рейтинга: сто лучших ----------
@@ -821,7 +887,7 @@ function startBotRound(room) {
   room.endAt = Date.now() + COUNTDOWN + DURATION;
   room.last = new Map();
   ws.lastEnd = null;
-  send(ws, { t: 'start', hold: HOLD_MS, countdown: COUNTDOWN, duration: DURATION, opponent: bot.name, ranked: room.rated, why: '', opp: bot.av,
+  send(ws, { t: 'start', hold: HOLD_MS, countdown: COUNTDOWN, duration: DURATION, opponent: bot.name, ranked: room.rated, why: '', kind: room.friendly ? 'friend' : undefined, opp: bot.av,
     sim: { target: bot.target, skin: bot.skin, ...(process.env.BB_DEBUG ? { pity: !!bot.pity } : {}) } });
   room.endTimer = setTimeout(() => finishBot(room), COUNTDOWN + DURATION + GRACE);
   // Иногда бот присылает смайлик посреди боя
@@ -844,8 +910,10 @@ function finishBot(room, left = false) {
     }
     return;
   }
+  rollSeason(p);                       // неделя могла смениться посреди боя — считаем по рейтингу нового сезона
+  if (room.bot.idx !== undefined) room.bot.rating = db.bots[room.bot.idx].r;
   const before = p.rating;
-  const delta = settle(p, won, room.bot.rating, left ? 0 : sa);
+  const delta = settle(p, won, room.bot.rating, left ? 0 : sa), floor = settle.floor || undefined;
   // Бот — такой же участник рейтинга: победа и поражение меняют и его очки
   const bt = room.bot.idx !== undefined && db.bots[room.bot.idx];
   if (bt) {
@@ -855,7 +923,7 @@ function finishBot(room, left = false) {
     saveDb();
   }
   if (won === true && p.rating >= START_RATING) room.bot.pity = false;   // реванш: слабым бот остаётся, пока игрок ниже стартового
-  ws.lastEnd = left ? { t: 'rejoinNo', res: 'loss', you: sa, them: sb, rating: p.rating, delta } : { t: 'end', you: sa, them: sb, rating: p.rating, delta };
+  ws.lastEnd = left ? { t: 'rejoinNo', res: 'loss', you: sa, them: sb, rating: p.rating, delta, floor } : { t: 'end', you: sa, them: sb, rating: p.rating, delta, floor };
   if (left) return;
   send(ws, ws.lastEnd);
   // Не дождавшись реванша, бот «уходит», как ушёл бы человек
@@ -1016,18 +1084,33 @@ function rejoin(ws, m) {
   send(opp, { t: 'oppBack' });
 }
 
+// Адрес игрока. Сервер стоит за прокси (Caddy/nginx), и настоящий адрес приходит в X-Forwarded-For.
+// Заголовку верим, только если соединение пришло от прокси — с этой же машины или из частной сети
+// (Caddy в Docker). Кто подключился к серверу напрямую, свой адрес этим заголовком не подменит.
+// Берём последний адрес в списке: его дописал наш прокси, а всё, что левее, мог прислать сам клиент.
+// (Caddy по умолчанию и так заменяет присланный клиентом заголовок своим.) Если перед Caddy стоит
+// ещё один прокси, например Cloudflare, задайте XFF_HOPS=2.
+const XFF_HOPS = Number(process.env.XFF_HOPS) || 1;
+const bareIp = a => String(a || '').replace(/^::ffff:/, '');
+const isPrivateIp = a => /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd][0-9a-f]{2}:)/i.test(a);
+function clientIp(req) {
+  const remote = bareIp(req.socket.remoteAddress);
+  if (!isPrivateIp(remote)) return remote;
+  const list = String(req.headers['x-forwarded-for'] || '').split(',').map(x => bareIp(x.trim())).filter(x => net.isIP(x));
+  return list[Math.max(0, list.length - XFF_HOPS)] || remote;
+}
+
 wss.on('connection', (ws, req) => {
   ws.alive = true;
   ws.on('pong', () => { ws.alive = true; });
-  // Сервер стоит за прокси (Caddy/nginx) и снаружи не виден, поэтому адрес игрока — в X-Forwarded-For
-  ws.ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '';
+  ws.ip = clientIp(req);
   const conns = (connByIp.get(ws.ip) || 0) + 1;
   connByIp.set(ws.ip, conns);
   ws.on('close', () => {
     const left = (connByIp.get(ws.ip) || 1) - 1;
     if (left > 0) connByIp.set(ws.ip, left); else connByIp.delete(ws.ip);
   });
-  if (conns > MAX_CONN_PER_IP) { send(ws, { t: 'error', msg: 'Слишком много подключений' }); return ws.close(); }
+  if (conns > MAX_CONN_PER_IP) { hit('conn'); send(ws, { t: 'error', msg: 'Слишком много подключений' }); return ws.close(); }
   ws.msgAt = Date.now();
   ws.msgN = 0;
 
@@ -1035,7 +1118,7 @@ wss.on('connection', (ws, req) => {
     // Не больше MAX_MSG_PER_10S сообщений за 10 секунд с одного соединения
     const tnow = Date.now();
     if (tnow - ws.msgAt > 10000) { ws.msgAt = tnow; ws.msgN = 0; }
-    if (++ws.msgN > MAX_MSG_PER_10S) return;
+    if (++ws.msgN > MAX_MSG_PER_10S) { if (ws.msgN === MAX_MSG_PER_10S + 1) hit('msgs'); return; }
     let m;
     try { m = JSON.parse(raw); } catch (e) { return; }
     if (!m || typeof m !== 'object') return;
@@ -1044,7 +1127,7 @@ wss.on('connection', (ws, req) => {
     switch (m.t) {
       case 'hello': {
         // Профиль игрока: рейтинг и число боёв
-        const p = profile(m.id, m.name ? cleanName(m.name) : undefined, ws.ip);
+        const p = profile(m.id, m.name ? cleanName(m.name) : undefined, ws.ip, ws);
         if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
         ws.pid = m.id;
         goOnline(ws, m.id);
@@ -1056,12 +1139,13 @@ wss.on('connection', (ws, req) => {
       }
       case 'quick': {
         if (needUpdate(ws, m)) return;
-        const p = profile(m.id, cleanName(m.name), ws.ip);
+        const p = profile(m.id, cleanName(m.name), ws.ip, ws);
         if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
         leave(ws);
         dropHeld(m.id);
         ws.pid = m.id;
         goOnline(ws, m.id);
+        seenOnNet(ws);
         ws.name = p.name;
         ws.av = cleanAv(m.av);
         if (ws.av) p.av = ws.av;
@@ -1086,7 +1170,7 @@ wss.on('connection', (ws, req) => {
             && Date.now() - (ws.dailyAt || 0) >= DAILY_MIN_GAP) {
           const b = db.daily[day] || (db.daily[day] = {});
           const e = b[m.id];
-          if (e || allowNewId(ws.ip)) {
+          if (e || allowNewId(ws.ip, ws)) {
             ws.dailyAt = Date.now();
             const dn = db.players[m.id] ? db.players[m.id].name : guestName(cleanName(m.name));   // в таблице дня — ник профиля
             if (!e || raw > e.score) b[m.id] = { name: dn, score: raw };
@@ -1165,7 +1249,7 @@ wss.on('connection', (ws, req) => {
       case 'friends':
       case 'friendAdd':
       case 'friendDel': {
-        const p = profile(m.id, undefined, ws.ip);
+        const p = profile(m.id, undefined, ws.ip, ws);
         if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
         goOnline(ws, m.id);
         let err = '';
@@ -1245,7 +1329,7 @@ wss.on('connection', (ws, req) => {
         try { if (typeof JSON.parse(m.data) !== 'object') throw 0; } catch (e) { return send(ws, { t: 'error', msg: 'Копия не сохранена' }); }
         let b = db.backups[m.id];
         if (!b) {
-          if (!allowNewId(ws.ip)) return send(ws, { t: 'error', msg: 'Копия не сохранена' });
+          if (!allowNewId(ws.ip, ws)) return send(ws, { t: 'error', msg: 'Копия не сохранена' });
           b = db.backups[m.id] = { code: newBackupCode() };
           db.codes[b.code] = m.id;
         }

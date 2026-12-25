@@ -33,6 +33,8 @@ var bot := {}
 var opp_name := "Соперник"
 var ranked := false                   ## онлайн-бой из быстрого поиска (меняет рейтинг)
 var unranked_why := ""                ## почему быстрый бой идёт без рейтинга (от сервера)
+var fight_kind := ""                  ## "code" — бой по коду, "friend" — вызов друга: они без рейтинга всегда
+var rank_note: Label                  ## «Без рейтинга: …» над полем — видно с первой секунды, ещё до отсчёта
 var daily_day := ""                   ## вызов дня: дата (UTC) и генератор с общим для всех зерном
 var daily_rng := RandomNumberGenerator.new()
 var moves := 0                        ## ходов в уровне Аркады (для звёзд)
@@ -51,6 +53,7 @@ var rec_bar: ProgressBar              ## полоска «до рекорда» 
 var _tok := 0
 var _bot_tok := 0
 # Обрыв связи в бою (сервер держит место игрока, см. HOLD_MS в server/server.js)
+const RATING_FLOOR := 950             ## ниже рейтинг не опускается (как RATING_FLOOR в server/server.js)
 const PING_EVERY := 2.0               ## в бою спрашиваем сервер «ты тут?» так часто
 const LINK_SILENCE := 6.0             ## столько секунд молчания сервера считаем обрывом
 const REJOIN_FOR := 30.0              ## столько секунд пробуем вернуться (сервер ждёт 20 и отвечает итогом)
@@ -156,6 +159,14 @@ func _ready() -> void:
 			Net.send({"t": "leave"})
 		main.show_screen("menu"))
 	ov_duel.right.pressed.connect(_on_rematch)
+
+	rank_note = UI.label("", 22, Color(1, 1, 1, 0.8), UI.F_BOLD)
+	rank_note.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	rank_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rank_note.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	rank_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rank_note.visible = false
+	add_child(rank_note)
 
 	link_box = PanelContainer.new()
 	link_box.add_theme_stylebox_override("panel", UI.box(Color(0.08, 0.06, 0.2, 0.92), 28))
@@ -645,6 +656,8 @@ func _layout() -> void:
 	emoji_row.visible = mode == "online"
 	emoji_row.reset_size()
 	emoji_row.position = Vector2((W - emoji_row.size.x) * 0.5, H - emoji_row.size.y - 36)
+	rank_note.size = Vector2(W - 60.0, 62)
+	rank_note.position = Vector2(30, emoji_row.position.y - 74)
 
 
 # ---------- Начало игры ----------
@@ -656,6 +669,7 @@ func start_game(m: String, n := 1, resume := false) -> void:
 	level = n
 	hide_overlays()
 	btn_restart.visible = mode != "online"
+	rank_note.visible = false
 	bot_head.text = "🤖 Бот"
 	board = []
 	board.resize(N * N)
@@ -1650,13 +1664,15 @@ func start_online_match(m: Dictionary) -> void:
 	opp_name = str(m.get("opponent", tr("Соперник"))).substr(0, 16)
 	ranked = bool(m.get("ranked", false))
 	start_game("online")
-	# Быстрый бой может идти без рейтинга — сервер сообщает почему; повторяем это и в итогах боя
+	# Бой без рейтинга (предел боёв пары или своей сети, бой по коду, вызов друга): причину сообщает
+	# сервер, пишем её сразу — над полем, ещё до отсчёта, — и повторяем в итогах боя
 	unranked_why = str(m.get("why", ""))
+	fight_kind = str(m.get("kind", ""))
+	rank_note.text = "" if ranked else _why_text()
+	rank_note.visible = not ranked
 	if ranked:
 		var wt := BB.week_theme()
 		main.set_bg([wt[2], wt[3]])   # рейтинговые бои идут на фоне темы недели
-	if unranked_why != "":
-		later(4.0, func(): main.toast(_why_text()))
 	# Соперника не нашлось — сервер прислал бой с ботом: его поле ведёт сама игра
 	var sim = m.get("sim")
 	_new_bot(sim is Dictionary)
@@ -1718,7 +1734,7 @@ func end_online(you: int, them: int, note: String, rm := {}) -> void:
 		ov_duel.title.text = tr("Ты победил! 🏆") if you > them else (tr("%s победил") % opp_name if you < them else tr("Ничья 🤝"))
 	_set_text(ov_duel, tr("Ты [b]%d[/b] : [b]%d[/b] %s") % [you, them, _esc(opp_name)])
 	_rating_result(rm)
-	if unranked_why != "" and note == "":
+	if not ranked:
 		_append_text(ov_duel, "\n[font_size=24][color=#ffffffaa]" + _why_text() + "[/color][/font_size]")
 	if note != "" or you > them:
 		Missions.add("win")
@@ -1733,7 +1749,13 @@ func end_online(you: int, them: int, note: String, rm := {}) -> void:
 func _why_text() -> String:
 	if unranked_why == "sameNet":
 		return tr("Без рейтинга: с соперниками из своей сети в рейтинг идут 3 боя в день")
-	return tr("Без рейтинга: с этим соперником сегодня уже сыграно 3 рейтинговых боя")
+	if unranked_why == "pairLimit":
+		return tr("Без рейтинга: с этим соперником сегодня уже сыграно 3 рейтинговых боя")
+	if fight_kind == "friend":
+		return tr("Бой с другом — без рейтинга")
+	if fight_kind == "code":
+		return tr("Бой по коду — без рейтинга")
+	return tr("Бой без рейтинга")
 
 
 ## Счёт соперника на экране. У бота-соперника он идёт к итогу, который выбрал сервер.
@@ -1766,8 +1788,17 @@ func _rating_result(rm: Dictionary) -> void:
 	Save.rating = r
 	Save.rated_games += 1
 	var l := BB.league(r)
-	var col := "#7dffa0" if d >= 0 else "#ff9db5"
-	_append_text(ov_duel, "\n[font_size=28]%s  [color=%s]%s%d[/color][/font_size]" % [BB.league_text(r), col, "+" if d >= 0 else "", d])
+	# Рейтинг упёрся в минимум: поражение снято не полностью (или не снято вовсе) — пишем об этом, а не «+0»
+	var at_floor: bool = rm.get("floor", false) or (d == 0 and r <= RATING_FLOOR)
+	if d == 0:
+		_append_text(ov_duel, "\n[font_size=28]%s[/font_size]" % BB.league_text(r))
+		if not at_floor:
+			_append_text(ov_duel, "\n[font_size=24][color=#ffffffaa]" + tr("Рейтинг не изменился") + "[/color][/font_size]")
+	else:
+		var col := "#7dffa0" if d > 0 else "#ff9db5"
+		_append_text(ov_duel, "\n[font_size=28]%s  [color=%s]%s%d[/color][/font_size]" % [BB.league_text(r), col, "+" if d > 0 else "", d])
+	if at_floor:
+		_append_text(ov_duel, "\n[font_size=24][color=#ffffffaa]" + tr("Рейтинг уже на минимуме: ниже %d он не опускается") % RATING_FLOOR + "[/color][/font_size]")
 	if l[0] > old_l[0]:
 		_append_text(ov_duel, "\n[font_size=28][color=#ffd84d]" + tr("Новая лига: %s %s!") % [l[2], tr(l[1])] + "[/color][/font_size]")
 	elif l[0] < old_l[0]:

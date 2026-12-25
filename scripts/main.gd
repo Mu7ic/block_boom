@@ -106,6 +106,7 @@ var search_t0 := 0.0
 const BOT_OFFER_AFTER := 15.0   ## через сколько секунд поиска предложить бота
 var big_code: Label
 var wait_label: Label
+var wait_note: Label                  ## «Бой по коду — без рейтинга» на экране ожидания соперника
 var lobby_code := ""
 # обучение
 var tut_root: Control
@@ -1982,6 +1983,8 @@ func _build_online() -> void:
 	lobby_wait.add_child(big_code)
 	wait_label = UI.label("Ждём соперника", 31, Color(1, 1, 1, 0.85), UI.F_BOLD)
 	lobby_wait.add_child(wait_label)
+	wait_note = UI.label("Бой по коду — без рейтинга", 25, Color(1, 1, 1, 0.6), UI.F_REG)
+	lobby_wait.add_child(wait_note)
 	var share := UI.button("📤 Скопировать для друга", Color(1, 1, 1, 0.14), Color.WHITE, 27, Vector2(0, 74))
 	_pad(share, 30)
 	share.pressed.connect(share_room)
@@ -2304,6 +2307,7 @@ func _on_net(m: Dictionary) -> void:
 			big_code.text = lobby_code
 			# Вызов друга: комната создана сервером, ждём его ответа (экран мог быть «Друзья»)
 			invite_wait = str(m.get("invite", ""))
+			wait_note.text = "Бой с другом — без рейтинга" if invite_wait != "" else "Бой по коду — без рейтинга"
 			if current != "online":
 				show_screen("online")
 			lobby_view("wait")
