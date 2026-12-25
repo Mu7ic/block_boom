@@ -21,6 +21,10 @@ var _task := -1
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# Проверки (tools/*, запуск с --test-save) идут без звука: музыка и эффекты во время тестов не играют.
+	# Настройки звука игрока это не меняет — глушится только выход, и только в этом запуске.
+	if "--test-save" in OS.get_cmdline_user_args():
+		AudioServer.set_bus_mute(0, true)
 	for i in VOICES:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
