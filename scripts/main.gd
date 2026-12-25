@@ -1519,7 +1519,7 @@ func invite_friend(nick: String) -> void:
 		fr_status.text = tr("Нет связи с сервером")
 		return
 	Audio.sfx("click")
-	Net.send({"t": "invite", "name": nick, "av": Missions.av_info()})
+	Net.send({"t": "invite", "name": nick, "av": Missions.av_info(), "ver": BB.BUILD})
 
 
 ## Пришёл вызов от друга. В онлайн-бою отвечаем «занят», иначе показываем окно поверх экрана.
@@ -1554,7 +1554,7 @@ func answer_invite(yes: bool) -> void:
 		return
 	if current == "game":
 		game.leave_game()
-	Net.send({"t": "join", "code": code, "name": Save.player_name, "id": Save.player_id, "av": Missions.av_info()})
+	Net.send({"t": "join", "code": code, "name": Save.player_name, "id": Save.player_id, "av": Missions.av_info(), "ver": BB.BUILD})
 
 
 # ---------- Профиль: аватар, рамка, звание, награды за уровень ----------
@@ -2102,14 +2102,14 @@ func flush_daily() -> void:
 		Save.daily_pending = {}   # слишком старый — таблица того дня уже закрыта
 		return
 	var nm: String = Save.player_name if Save.player_name != "" else tr("Игрок")
-	var r: Dictionary = await Net.request(Save.server, {"t": "daily", "id": Save.player_id, "name": nm, "day": day, "score": int(pend.get("score", 0))}, "dailyTop", 5.0)
+	var r: Dictionary = await Net.request(Save.server, {"t": "daily", "id": Save.player_id, "name": nm, "day": day, "score": int(pend.get("score", 0)), "ver": BB.BUILD}, "dailyTop", 5.0)
 	if not r.is_empty() and Save.daily_pending.get("day", "") == day:
 		Save.daily_pending = {}
 
 
 ## Рейтинг с сервера (тихо, без сообщений об ошибке)
 func refresh_profile() -> void:
-	var r: Dictionary = await Net.request(Save.server, {"t": "hello", "id": Save.player_id, "name": Save.player_name, "av": Missions.av_info()}, "profile", 4.0)
+	var r: Dictionary = await Net.request(Save.server, {"t": "hello", "id": Save.player_id, "name": Save.player_name, "av": Missions.av_info(), "ver": BB.BUILD}, "profile", 4.0)
 	if r.is_empty():
 		return
 	flush_daily()
@@ -2203,7 +2203,7 @@ func _season_from(r: Dictionary) -> void:
 func quick_match() -> void:
 	if not await ensure_connected():
 		return
-	Net.send({"t": "quick", "id": Save.player_id, "name": player_name(), "sim": 1, "av": Missions.av_info()})
+	Net.send({"t": "quick", "id": Save.player_id, "name": player_name(), "sim": 1, "av": Missions.av_info(), "ver": BB.BUILD})
 
 
 func cancel_search() -> void:
@@ -2278,7 +2278,7 @@ func ensure_connected() -> bool:
 func create_room() -> void:
 	if not await ensure_connected():
 		return
-	Net.send({"t": "create", "name": player_name(), "id": Save.player_id, "av": Missions.av_info()})
+	Net.send({"t": "create", "name": player_name(), "id": Save.player_id, "av": Missions.av_info(), "ver": BB.BUILD})
 
 
 func join_room() -> void:
@@ -2288,7 +2288,7 @@ func join_room() -> void:
 		return
 	if not await ensure_connected():
 		return
-	Net.send({"t": "join", "code": code, "name": player_name(), "id": Save.player_id, "av": Missions.av_info()})
+	Net.send({"t": "join", "code": code, "name": player_name(), "id": Save.player_id, "av": Missions.av_info(), "ver": BB.BUILD})
 
 
 func share_room() -> void:
@@ -2331,9 +2331,13 @@ func _on_net(m: Dictionary) -> void:
 		"profile", "dailyTop", "topList", "evAck", "backupOk", "restoreData", "nameRes", "friends":
 			return   # ответы на запросы (Net.request)
 		"error":
+			# Сборка старее, чем сервер пускает в бои (другие правила очков): зовём обновиться
+			var old_build := str(m.get("code", "")) == "update"
+			if old_build:
+				_latest_from({"latest": maxi(int(m.get("min", 0)), BB.BUILD + 1)})
 			if current == "online":
 				lobby_view("main")
-				set_lobby_status(tr(str(m.get("msg", "Ошибка"))))
+				set_lobby_status(tr("Обнови игру") if old_build else tr(str(m.get("msg", "Ошибка"))))
 			return
 	if game.on_net(m):
 		return

@@ -2,17 +2,21 @@ extends Node
 ## Симуляция партий: ИИ-игроки разного уровня играют «Классику» (генератор фигур из игры)
 ## и вызов дня (случайные фигуры). Считаем ходы до проигрыша и очки по формуле игры (Scoring).
 ## По этим числам подбираются цели заданий и потолок результата вызова дня на сервере.
-## Запуск:  Godot --headless --path . res://tools/classic_sim.tscn -- [games=40]
+## Запуск:  Godot --headless --path . res://tools/classic_sim.tscn -- [games=40] [mode=classic|daily]
+## mode=daily — только вызов дня: он считается быстро, можно взять games=1000.
 
 const MAX_MOVES := 800
 
 
 func _ready() -> void:
 	var games := 40
+	var modes := ["classic", "daily"]
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("games="):
 			games = int(a.substr(6))
-	for mode in ["classic", "daily"]:
+		if a.begins_with("mode="):
+			modes = [a.substr(5)]
+	for mode in modes:
 		print("=== ", mode, " ===")
 		for player in ["weak", "mid", "strong"]:
 			var mv := []

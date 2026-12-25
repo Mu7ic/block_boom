@@ -3,6 +3,8 @@ const path = require('path'), fs = require('fs'), os = require('os');
 const { spawn } = require('child_process');
 const root = path.join(__dirname, "..");
 const WS = require(path.join(root, 'server', 'node_modules', 'ws'));
+// Номер сборки, который игра шлёт серверу: в бои и вызов дня сервер пускает только сборки не старее MIN_BUILD
+const VER = Number(/const BUILD := (\d+)/.exec(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data.gd'), 'utf8'))[1]);
 const PORT = 8696, DATA = path.join(os.tmpdir(), 'bb-ladder.json');
 const d = new Date();
 const cur = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - (d.getUTCDay() + 6) % 7)).toISOString().slice(0, 10);
@@ -25,7 +27,7 @@ const srv = spawn(process.execPath, [path.join(root, 'server', 'server.js')], { 
 let fails = 0;
 const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) fails++; };
 const ask = (msg, want) => new Promise((r, j) => { const w = new WS(`ws://127.0.0.1:${PORT}/ws`, { headers: { 'X-Forwarded-For': '10.5.5.5' } });
-  w.on('open', () => w.send(JSON.stringify(msg))); w.on('message', m => { const o = JSON.parse(m); if (o.t === want) { r(o); w.close(); } }); setTimeout(() => j(new Error('нет ответа ' + want)), 7000); });
+  w.on('open', () => w.send(JSON.stringify({ ver: VER, ...msg }))); w.on('message', m => { const o = JSON.parse(m); if (o.t === want) { r(o); w.close(); } }); setTimeout(() => j(new Error('нет ответа ' + want)), 7000); });
 setTimeout(async () => {
   const t1 = await ask({ t: 'top', id: id(30) }, 'topList');
   check(t1.top.length === 100 && t1.total >= 130 && t1.total <= 140, `в таблице 100 строк из ${t1.total} участников: игроки и боты наравне`);
@@ -62,11 +64,11 @@ setTimeout(async () => {
   // Пол рейтинга 950: два поражения подряд с 954 — сначала до 950, дальше ни на очко
   const floorRun = () => new Promise((r, j) => { const w = new WS(`ws://127.0.0.1:${PORT}/ws`, { headers: { 'X-Forwarded-For': '10.5.5.9' } });
     const seen = []; let step = 0;
-    const hello = () => w.send(JSON.stringify({ t: 'hello', id: id(72), name: 'Floor' }));
-    w.on('open', () => w.send(JSON.stringify({ t: 'quick', id: id(72), name: 'Floor', sim: 1 })));
+    const hello = () => w.send(JSON.stringify({ t: 'hello', id: id(72), name: 'Floor', ver: VER }));
+    w.on('open', () => w.send(JSON.stringify({ t: 'quick', id: id(72), name: 'Floor', sim: 1, ver: VER })));
     w.on('message', m => { const o = JSON.parse(m);
       if (o.t === 'start') setTimeout(() => { w.send(JSON.stringify({ t: 'leave' })); hello(); }, 300);   // выход из боя — поражение
-      if (o.t === 'profile') { seen.push(o.rating); if (++step < 2) w.send(JSON.stringify({ t: 'quick', id: id(72), name: 'Floor', sim: 1 })); else { r(seen); w.close(); } } });
+      if (o.t === 'profile') { seen.push(o.rating); if (++step < 2) w.send(JSON.stringify({ t: 'quick', id: id(72), name: 'Floor', sim: 1, ver: VER })); else { r(seen); w.close(); } } });
     setTimeout(() => j(new Error('нет ответа')), 12000); });
   const fr = await floorRun();
   check(fr[0] === 950 && fr[1] === 950, `пол рейтинга: 954 → ${fr[0]} → ${fr[1]}`);

@@ -294,6 +294,7 @@ const EN := {
 	"Го в «%s» онлайн! Код комнаты: %s": "Join me in %s online! Room code: %s",
 	"Скопировано — отправь другу": "Copied — send it to a friend",
 	"Ошибка": "Error",
+	"Обнови игру": "Update the game",
 	"Соперник отключился": "Your rival disconnected",
 	"Связь с сервером потеряна": "Lost connection to the server",
 	"Старт!": "Go!",

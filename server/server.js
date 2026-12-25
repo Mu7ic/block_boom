@@ -86,16 +86,22 @@ const MAX_MSG_PER_10S = 80;          // сообщений с одного со�
 const MAX_NEW_IDS_PER_IP_DAY = Number(process.env.MAX_NEW_IDS_PER_IP_DAY) || 20;
 const MIN_MOVE_MS = 150;             // в среднем быстрее человек фигуры не ставит
 const MOVE_BURST = 4;                // столько ходов может прийти подряд без паузы
-// Потолок результата вызова дня. По симуляции (tools/classic_sim.gd) сильный игрок набирает там
-// до 15 тысяч (правила 1.28: 5 очков за убранную клетку × серия): фигуры случайные и партии короткие.
-// 400 тысяч — с большим запасом: столько же набирают сборки до 1.28 по прежним правилам.
-const DAILY_MAX_SCORE = 400000;
+// Потолок результата вызова дня — см. DAILY_MAX_SCORE ниже, рядом с правилами очков.
 const DAILY_MIN_GAP = 8000;          // результат вызова дня — не чаще раза в 8 секунд
-// Как в scripts/scoring.gd. cell — потолок: в игре клетка даёт 1 очко, в сборках до 1.26 давала 10
+// Правила очков — как в scripts/scoring.gd (и в index.html): клетка фигуры 1 очко,
+// убранная клетка 5 × серия (10, если поле очищено целиком).
 const SCORE = { cell: 1, cleared: 5, clearedPerfect: 10, perfectCombo: 5, grace: 3 };
-// Правила сборок до 1.28 (клетка 10, линии 100·n(n+1)/2 × серия × 5 или × 10, чистое поле +3000).
-// Пока такие сборки ещё играют (APK с сайта), их ход тоже считается возможным; убрать, когда обновятся.
-const SCORE_OLD = { cell: 10, line: 100, mult: 5, perfectMult: 10, perfect: 3000 };
+// Сборки с другими правилами очков набирают за тот же ход в разы больше или меньше (1.21 — вчетверо,
+// 1.26–1.27 — в двадцать раз больше, чем 1.28), поэтому в бои и в вызов дня пускаем только сборки
+// не старее MIN_BUILD: у всех, кто встретился, правила одни. Остальным сервер отвечает «Обнови игру».
+// Классика и Аркада идут без сервера и у старых сборок работают как раньше.
+// ПОМЕНЯЛИСЬ ПРАВИЛА ОЧКОВ — поднять MIN_BUILD до номера сборки, в которой они поменялись.
+const MIN_BUILD = 29;                // 1.28: 5 очков за убранную клетку × серия
+const UPDATE_MSG = 'Обнови игру · Update the game';   // старые сборки показывают текст как есть, перевода у них нет
+// Потолок результата вызова дня. По симуляции (tools/classic_sim.gd -- games=1000 mode=daily) сильный игрок
+// набирает там обычно 4–5 тысяч, в одной партии из десяти — больше 17 тысяч, а лучшая из тысячи — 46 тысяч:
+// фигуры случайные и партии короткие. Потолок — вчетверо выше лучшей партии симуляции.
+const DAILY_MAX_SCORE = 200000;
 
 const pairRated = {};    // день → { 'idA|idB': число рейтинговых боёв }
 const sameNetRated = {}; // день → { id: число рейтинговых боёв с соперником из своей сети }
@@ -159,9 +165,7 @@ function checkMove(st, m, now) {
   // серия растёт на число очищенных линий — как в игре (scripts/scoring.gd)
   if (n > 0) { st.combo += n + (cnt === 0 ? SCORE.perfectCombo : 0); st.miss = 0; } else if (++st.miss >= SCORE.grace) st.combo = 0;
   // убранная клетка — 5 очков × серия (10, если поле очищено целиком); ряд из 8 при серии ×23 — 920
-  const maxNew = p * SCORE.cell + (n > 0 ? c * (cnt === 0 ? SCORE.clearedPerfect : SCORE.cleared) * st.combo : 0);
-  const maxOld = p * SCORE_OLD.cell + (n > 0 ? SCORE_OLD.line * n * (n + 1) / 2 * st.combo * (cnt === 0 ? SCORE_OLD.perfectMult : SCORE_OLD.mult) + (cnt === 0 ? SCORE_OLD.perfect : 0) : 0);
-  const max = Math.max(maxNew, maxOld);
+  const max = p * SCORE.cell + (n > 0 ? c * (cnt === 0 ? SCORE.clearedPerfect : SCORE.cleared) * st.combo : 0);
   st.score += Math.min(gain, max);
   return gain <= max;
 }
@@ -366,6 +370,24 @@ const server = http.createServer((req, res) => {
 // ---------- Версия игры: клиент старее LATEST.code показывает «Есть обновление» ----------
 let LATEST = { code: 0, name: '' };
 try { LATEST = { ...LATEST, ...JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'site', 'version.json'), 'utf8')) }; } catch (e) { /* нет файла — подсказки не будет */ }
+
+// ---------- Сборка игрока ----------
+// Игра присылает номер сборки (ver) в hello, quick, create, join, invite и daily. Сборка 1.28 его в этих
+// сообщениях ещё не шлёт — для неё номер берётся из статистики (событие ev при запуске, db.act[id].v).
+// Номер неизвестен (старая веб-версия, сохранённая файлом) — считаем сборку старой.
+function buildOf(ws, m) {
+  const v = Math.floor(Number(m.ver)) || 0;
+  if (v > 0) ws.ver = v;
+  if (ws.ver) return ws.ver;
+  const id = validId(m.id) ? m.id : ws.pid;
+  return (id && db.act[id] && db.act[id].v) || 0;
+}
+// true — сборка старая: игроку ушло «Обнови игру», запрос выполнять не надо
+function needUpdate(ws, m) {
+  if (buildOf(ws, m) >= MIN_BUILD) return false;
+  send(ws, { t: 'error', code: 'update', msg: UPDATE_MSG, min: MIN_BUILD });
+  return true;
+}
 
 // ---------- Статистика: обезличенные события игры ----------
 // db.act[id]   = { f: первый день, d: [дни, когда игрок заходил], v: версия, p: платформа }
@@ -935,12 +957,14 @@ wss.on('connection', (ws, req) => {
         if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
         ws.pid = m.id;
         goOnline(ws, m.id);
+        buildOf(ws, m);                      // запоминаем сборку этого соединения; профиль отдаём любой
         ws.av = cleanAv(m.av);
         if (ws.av) { p.av = ws.av; saveDb(); }
         send(ws, publicProfile(p));
         break;
       }
       case 'quick': {
+        if (needUpdate(ws, m)) return;
         const p = profile(m.id, cleanName(m.name), ws.ip);
         if (!p) return send(ws, { t: 'error', msg: 'Нет профиля' });
         leave(ws);
@@ -961,6 +985,7 @@ wss.on('connection', (ws, req) => {
       case 'daily': {
         // Результат ежедневного вызова; без score — просто запрос таблицы
         if (!validId(m.id)) return send(ws, { t: 'error', msg: 'Нет профиля' });
+        if (needUpdate(ws, m)) return;       // в таблице дня — только результаты по одним правилам очков
         const today = dayStr(), yesterday = dayStr(Date.now() - 86400000);
         const day = m.day === yesterday ? yesterday : today;   // партия могла начаться до полуночи
         const raw = Math.floor(Number(m.score));
@@ -991,6 +1016,7 @@ wss.on('connection', (ws, req) => {
         break;
       }
       case 'create': {
+        if (needUpdate(ws, m)) return;
         leave(ws);
         const code = newCode();
         const r = { code, players: [ws], state: 'waiting' };
@@ -1004,6 +1030,7 @@ wss.on('connection', (ws, req) => {
         break;
       }
       case 'join': {
+        if (needUpdate(ws, m)) return;
         const r = rooms.get(String(m.code || '').trim());
         if (!r || !r.players.length) return send(ws, { t: 'error', msg: 'Комната не найдена' });
         if (r.players.includes(ws)) return;
@@ -1058,6 +1085,7 @@ wss.on('connection', (ws, req) => {
         const p = db.players[ws.pid];
         if (!p || Date.now() - (ws.inviteAt || 0) < 2500) return;
         ws.inviteAt = Date.now();
+        if (needUpdate(ws, m)) return;
         const key = friendKey(cleanName(m.name));
         if (!key || !(p.friends || []).includes(key)) return send(ws, { t: 'inviteNo', why: 'notFriend' });
         ws.name = p.name;
@@ -1082,6 +1110,7 @@ wss.on('connection', (ws, req) => {
         const tws = online.get(key.slice(1));
         if (!tws) return send(ws, { t: 'inviteNo', why: 'offline' });
         if (tws.room) return send(ws, { t: 'inviteNo', why: 'busy' });
+        if (buildOf(tws, {}) < MIN_BUILD) return send(ws, { t: 'inviteNo', why: 'busy' });   // у друга старая сборка — в бой ему нельзя
         const r = inviteRoom(ws);
         send(ws, { t: 'created', code: r.code, invite: db.players[key.slice(1)].name });
         send(tws, { t: 'invited', from: p.name, code: r.code, av: ws.av || undefined });
@@ -1102,6 +1131,7 @@ wss.on('connection', (ws, req) => {
         goOnline(ws, m.id);
         m.ip = ws.ip;
         trackEvents(m);
+        buildOf(ws, m);
         send(ws, { t: 'evAck', latest: LATEST.code });
         break;
       }

@@ -7,6 +7,8 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 const WS = require(path.join(__dirname, '..', 'server', 'node_modules', 'ws'));
 
+// Номер сборки, который игра шлёт серверу: в бои и вызов дня сервер пускает только сборки не старее MIN_BUILD
+const VER = Number(/const BUILD := (\d+)/.exec(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data.gd'), 'utf8'))[1]);
 const GODOT = process.argv[2];
 const BOT = process.argv[3] === 'bot';
 const PORT = 8890 + Math.floor(Math.random() * 100);
@@ -21,7 +23,7 @@ setTimeout(() => {
   // Соперник «из другой сети» — стоит в очереди и не ходит
   const w = new WS(`ws://127.0.0.1:${PORT}/ws`, { headers: { 'X-Forwarded-For': '10.1.1.1' } });
   let serverScore = -1, ranked = null;
-  w.on('open', () => { if (!BOT) w.send(JSON.stringify({ t: 'quick', id: 'e'.repeat(32), name: 'Rival' })); });
+  w.on('open', () => { if (!BOT) w.send(JSON.stringify({ t: 'quick', id: 'e'.repeat(32), name: 'Rival', ver: VER })); });
   w.on('message', raw => {
     const m = JSON.parse(raw);
     if (m.t === 'start') ranked = m.ranked;

@@ -4,6 +4,8 @@ const path = require('path'), fs = require('fs'), os = require('os');
 const { spawn } = require('child_process');
 const root = path.join(__dirname, '..');
 const WS = require(path.join(root, 'server', 'node_modules', 'ws'));
+// Номер сборки, который игра шлёт серверу: в бои и вызов дня сервер пускает только сборки не старее MIN_BUILD
+const VER = Number(/const BUILD := (\d+)/.exec(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data.gd'), 'utf8'))[1]);
 const PORT = 8697, DATA = path.join(os.tmpdir(), 'bb-friends.json');
 fs.writeFileSync(DATA, '{"players":{},"daily":{}}');
 const srv = spawn(process.execPath, [path.join(root, 'server', 'server.js')], { env: { ...process.env, PORT, HOST: '127.0.0.1', DATA_FILE: DATA, DURATION_MS: '1200' }, stdio: 'ignore' });
@@ -12,7 +14,7 @@ const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const id = c => c.repeat(32);
 const open = ip => new Promise(res => { const w = new WS(`ws://127.0.0.1:${PORT}/ws`, { headers: { 'X-Forwarded-For': ip } });
-  w.q = []; w.on('message', m => w.q.push(JSON.parse(m))); w.on('open', () => res(w)); w.tx = m => w.send(JSON.stringify(m));
+  w.q = []; w.on('message', m => w.q.push(JSON.parse(m))); w.on('open', () => res(w)); w.tx = m => w.send(JSON.stringify({ ver: VER, ...m }));
   w.rx = (t, ms = 6000) => new Promise((r, j) => { const t0 = Date.now(); const i = setInterval(() => { const k = w.q.findIndex(m => m.t === t);
     if (k >= 0) { clearInterval(i); r(w.q.splice(k, 1)[0]); } else if (Date.now() - t0 > ms) { clearInterval(i); j(new Error('нет ответа ' + t)); } }, 15); }); });
 setTimeout(async () => {

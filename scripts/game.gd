@@ -1068,7 +1068,7 @@ func _daily_table(sc: int) -> void:
 	daily_rank = []
 	_append_text(ov_lose, "\n[font_size=24][color=#ffffff88]" + tr("Загружаем таблицу дня…") + "[/color][/font_size]")
 	var nm: String = Save.player_name if Save.player_name != "" else tr("Игрок")
-	var r: Dictionary = await Net.request(Save.server, {"t": "daily", "id": Save.player_id, "name": nm, "day": daily_day, "score": sc}, "dailyTop", 5.0)
+	var r: Dictionary = await Net.request(Save.server, {"t": "daily", "id": Save.player_id, "name": nm, "day": daily_day, "score": sc, "ver": BB.BUILD}, "dailyTop", 5.0)
 	if tok != _tok or not ov_lose.root.visible:
 		return
 	var txt: String = ov_lose.text.text

@@ -6,6 +6,8 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 const WS = require(path.join(__dirname, '..', 'server', 'node_modules', 'ws'));
 
+// Номер сборки, который игра шлёт серверу: в бои и вызов дня сервер пускает только сборки не старее MIN_BUILD
+const VER = Number(/const BUILD := (\d+)/.exec(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data.gd'), 'utf8'))[1]);
 const PORT = 8790 + Math.floor(Math.random() * 100);
 const DATA = path.join(os.tmpdir(), `bb-anticheat-${PORT}.json`);
 fs.writeFileSync(DATA, '{"players":{},"daily":{}}');
@@ -26,7 +28,7 @@ function open(ip) {
     w.on('message', m => w.q.push(JSON.parse(m)));
     w.on('open', () => res(w));
     w.on('error', rej);
-    w.tx = m => w.send(JSON.stringify(m));
+    w.tx = m => w.send(JSON.stringify({ ver: VER, ...m }));
     w.rx = (t, ms = 9000) => new Promise((r, j) => {
       const t0 = Date.now();
       const i = setInterval(() => {
@@ -48,20 +50,21 @@ const board = cells => { const b = Array(64).fill(null); cells.forEach(i => { b[
   let sa = await a.rx('start'); await b.rx('start');
   check(sa.ranked === true && sa.why === '', 'разные сети: бой рейтинговый');
   await sleep(3100);   // отсчёт
-  a.tx({ t: 'state', score: 40, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
+  // 4 клетки — 4 очка; линия из 8 клеток с чистым полем: серия 1 + 5, 8 клеток × 10 × 6 = 480, и 4 за фигуру
+  a.tx({ t: 'state', score: 4, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
   await sleep(200);
-  a.tx({ t: 'state', score: 3180, board: board([]), placed: [4, 5, 6, 7], cleared: [0, 1, 2, 3, 4, 5, 6, 7].map(i => [i, '#f00']), n: 1 });
+  a.tx({ t: 'state', score: 488, board: board([]), placed: [4, 5, 6, 7], cleared: [0, 1, 2, 3, 4, 5, 6, 7].map(i => [i, '#f00']), n: 1 });
   let o = await b.rx('opp'); o = await b.rx('opp');
-  check(o.score === 3180, `честный ход с линией и чистым полем принят (${o.score})`);
+  check(o.score === 488, `честный ход с линией и чистым полем принят (${o.score})`);
   b.tx({ t: 'state', score: 999999, board: board([10]), placed: [10], cleared: [], n: 0 });
   o = await a.rx('opp');
-  check(o.score === 10, `миллион за одну клетку урезан до 10 (${o.score})`);
+  check(o.score === 1, `миллион за одну клетку урезан до 1 (${o.score})`);
   await sleep(200);
   b.tx({ t: 'state', score: 1999999, board: board([10, 11]), placed: [11], cleared: Array(39).fill([0, '#f00']), n: 6 });
   o = await a.rx('opp');
-  check(o.score === 10, `линии без клеток на поле не засчитаны (${o.score})`);
+  check(o.score === 1, `линии без клеток на поле не засчитаны (${o.score})`);
   let ea = await a.rx('end'), eb = await b.rx('end');
-  check(ea.you === 3180 && eb.you === 10 && ea.delta === 10 && eb.delta === -10, `итог боя по честному счёту: ${ea.you}:${eb.you}, рейтинг ${ea.delta}/${eb.delta}`);
+  check(ea.you === 488 && eb.you === 1 && ea.delta === 10 && eb.delta === -10, `итог боя по честному счёту: ${ea.you}:${eb.you}, рейтинг ${ea.delta}/${eb.delta}`);
 
   // --- 2. Одна пара — не больше 3 рейтинговых боёв в день
   for (let k = 2; k <= 4; k++) {
@@ -145,9 +148,9 @@ const board = cells => { const b = Array(64).fill(null); cells.forEach(i => { b[
     `через 1,5 с — бой с ботом «${sb.opponent}», его итог ${sb.sim && sb.sim.target}`);
   check(sb.sim.pity === false, 'первый бот — обычной силы');
   await sleep(3100);
-  h.tx({ t: 'state', score: 40, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
+  h.tx({ t: 'state', score: 4, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
   let eh = await h.rx('end');
-  check(eh.you === 40 && eh.them === sb.sim.target && eh.delta < 0, `итог объявляет сервер: ${eh.you}:${eh.them}, рейтинг ${eh.delta}`);
+  check(eh.you === 4 && eh.them === sb.sim.target && eh.delta < 0, `итог объявляет сервер: ${eh.you}:${eh.them}, рейтинг ${eh.delta}`);
   await sleep(400);
   const r0 = before.find(e => e.name === sb.opponent), r1b = (await table()).find(e => e.name === sb.opponent);
   check(r0 && r1b && [10, 12].includes(r1b.rating - r0.rating) && r1b.games === r0.games + 1,
@@ -172,7 +175,7 @@ const board = cells => { const b = Array(64).fill(null); cells.forEach(i => { b[
   }
   check(pity, 'после 2–3 поражений подряд новичок получает бота послабее');
   await sleep(3000);
-  h.tx({ t: 'state', score: 40, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
+  h.tx({ t: 'state', score: 4, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
   await h.rx('end');
   h.tx({ t: 'rematch' });
   await sleep(4200);
@@ -186,7 +189,7 @@ const board = cells => { const b = Array(64).fill(null); cells.forEach(i => { b[
   v.tx({ t: 'quick', id: id('8'), name: 'New' });
   await u.rx('start'); await v.rx('start');
   await sleep(3100);
-  u.tx({ t: 'state', score: 40, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
+  u.tx({ t: 'state', score: 4, board: board([0, 1, 2, 3]), placed: [0, 1, 2, 3], cleared: [], n: 0 });
   const eu = await u.rx('end'), ev = await v.rx('end');
   check(eu.delta === 12 && ev.delta === -8, `слабый победил сильного: ${eu.delta}/${ev.delta}`);
   u.close(); v.close();

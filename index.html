@@ -863,7 +863,16 @@ function levelDef(n) {
 const save = {
   get unlocked() { return +localStorage.getItem('bp-unlocked') || 1; },
   set unlocked(v) { localStorage.setItem('bp-unlocked', v); },
-  get best() { return +localStorage.getItem('blockpuzzle-best') || 0; },
+  // Рекорд, набранный по прежним правилам очков (клетка 10, линия 100), один раз пересчитывается
+  // в нынешние очки — так же, как сервер пересчитал средний счёт игроков (примерно 4/14).
+  get best() {
+    if (localStorage.getItem('bp-rules') !== '3') {
+      const old = +localStorage.getItem('blockpuzzle-best') || 0;
+      if (old) localStorage.setItem('blockpuzzle-best', Math.max(1, Math.round(old * 4 / 14)));
+      localStorage.setItem('bp-rules', '3');
+    }
+    return +localStorage.getItem('blockpuzzle-best') || 0;
+  },
   set best(v) { localStorage.setItem('blockpuzzle-best', v); },
 };
 
@@ -949,15 +958,20 @@ const CANDIDATES = 14;   // сколько случайных фигур рас�
 const DANGER_FILL = 22, DANGER_CANDIDATES = 24;
 
 // ---------- Очки (как в scripts/scoring.gd Godot-версии) ----------
-// фигура — 10 за клетку; линии — 100·n·(n+1)/2, умноженные на серию комбо;
-// серия не сгорает, пока между очищениями не больше двух ходов без линий; чистое поле +3000
-const SCORE = { cell: 10, line: 100, perfect: 3000, grace: 3 };
+// фигура — 1 за клетку; линии — 5 за каждую убранную клетку, умноженные на серию комбо;
+// серия не сгорает, пока между очищениями не больше двух ходов без линий;
+// чистое поле — убранная клетка стоит 10 вместо 5, и серия сразу растёт на 5.
+// Сервер пускает в бой только игроков с одинаковыми правилами очков: BUILD — номер сборки приложения,
+// по правилам которой считает эта страница. Поменялись правила в scripts/scoring.gd — поменять и здесь.
+const BUILD = 29;
+const SCORE = { cell: 1, cleared: 5, clearedPerfect: 10, perfectCombo: 5, grace: 3 };
 function newScoring() { return { combo: 0, miss: 0 }; }
-function scoreMove(st, cells, n, perfect) {
+// cells — клеток в поставленной фигуре, n — убрано линий, cleared — убрано клеток
+function scoreMove(st, cells, n, perfect, cleared) {
   let gained = cells * SCORE.cell, bonus = 0;
   if (n > 0) {
-    st.combo += n; st.miss = 0;   // серия растёт на число очищенных линий
-    bonus = SCORE.line * n * (n + 1) / 2 * st.combo + (perfect ? SCORE.perfect : 0);
+    st.combo += n + (perfect ? SCORE.perfectCombo : 0); st.miss = 0;   // серия растёт на число очищенных линий
+    bonus = cleared * (perfect ? SCORE.clearedPerfect : SCORE.cleared) * st.combo;
     gained += bonus;
   } else if (++st.miss >= SCORE.grace) st.combo = 0;
   return { gained, bonus, combo: st.combo };
@@ -1390,7 +1404,7 @@ function place(i, p, r, c) {
   const old = {};
   cleared.forEach(idx => { old[idx] = board[idx]; board[idx] = null; });
   const perfect = n > 0 && board.every(x => !x);
-  const res = scoreMove(scoring, p.cells.length, n, perfect && mode !== 'arcade');
+  const res = scoreMove(scoring, p.cells.length, n, perfect && mode !== 'arcade', cleared.size);
   const gained = res.gained;
   combo = res.combo;
 
@@ -1399,14 +1413,14 @@ function place(i, p, r, c) {
     SFX.clear(n, combo);
     buzz(n >= 3 ? [30, 40, 80] : 25);
     if (n >= 3) SFX.mega();
-    const bonus = res.bonus - (perfect && mode !== 'arcade' ? SCORE.perfect : 0);
+    const bonus = res.bonus;
     const praise = n >= 4 ? 'Невероятно!' : n === 3 ? 'Отлично!' : n === 2 ? 'Хорошо!' : '';
     const sub = [];
     if (mode !== 'arcade' && praise) sub.push(praise);
     if (combo > 1) sub.push(`Комбо ×${combo}`);
     const main = mode !== 'arcade' ? `+${bonus}` : praise || sub.shift();
     if (main) floatText(main, sub.join(' · '), n, mode === 'arcade');
-    if (perfect) setTimeout(() => { SFX.perfect(); floatText('Чистое поле!', mode !== 'arcade' ? `+${SCORE.perfect}` : '✨', 4, true); }, 500);
+    if (perfect) setTimeout(() => { SFX.perfect(); floatText('Чистое поле!', mode !== 'arcade' ? `очки ×2 · комбо +${SCORE.perfectCombo}` : '✨', 4, true); }, 500);
     if (n >= 2 || perfect) shake(2 + n * 2);
     // 3 и больше линий за один ход — новый стиль блоков
     if (n >= 3) {
@@ -1614,7 +1628,7 @@ function applyBotMove({ p, i, r, c }) {
   const n = lines.rows.length + lines.cols.length;
   const old = {};
   cleared.forEach(idx => { old[idx] = bot.board[idx]; bot.board[idx] = null; });
-  const gained = scoreMove(bot.sc, p.cells.length, n, n > 0 && bot.board.every(x => !x)).gained;
+  const gained = scoreMove(bot.sc, p.cells.length, n, n > 0 && bot.board.every(x => !x), cleared.size).gained;
   if (n > 0) {
     if (n >= 3) {
       bot.gen.since = 0;
@@ -1795,13 +1809,13 @@ async function ensureConnected() {
 }
 async function createRoom() {
   if (!(await ensureConnected())) return;
-  Net.send({ t: 'create', name: playerName() });
+  Net.send({ t: 'create', name: playerName(), ver: BUILD });
 }
 async function joinRoom() {
   const code = $('codeInput').value.replace(/\D/g, '');
   if (code.length !== 4) { lobbyStatus('Введи код из 4 цифр'); return; }
   if (!(await ensureConnected())) return;
-  Net.send({ t: 'join', code, name: playerName() });
+  Net.send({ t: 'join', code, name: playerName(), ver: BUILD });
 }
 function shareRoom() {
   const link = location.protocol.startsWith('http') ? `${location.origin}${location.pathname}#join=${lobbyCode}` : '';
