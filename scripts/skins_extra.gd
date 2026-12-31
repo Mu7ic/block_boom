@@ -227,7 +227,8 @@ static func draw(ci: CanvasItem, R: Rect2, s: float, rad: float, col: Color, id:
 			_poly(ci, [P.call(0.1, 0.1), P.call(0.56, 0.1), P.call(0.1, 0.56)], Color(1, 1, 1, 0.13))
 			_poly(ci, [P.call(0.9, 0.9), P.call(0.6, 0.9), P.call(0.9, 0.6)], Color(col, 0.35))
 			var gl := Skins.wave(Skins.ph(t, 2.8, wd))
-			ci.draw_colored_polygon(_star(P.call(0.3, 0.3), s * 0.12 * gl, s * 0.03 * gl, 4), Skins.fc(Color.WHITE))
+			if gl > 0.01:   # погасший блик не рисуем: из звёздочки нулевого размера полигон не собрать
+				ci.draw_colored_polygon(_star(P.call(0.3, 0.3), s * 0.12 * gl, s * 0.03 * gl, 4), Skins.fc(Color.WHITE))
 		"rainbow":
 			Skins.animated = true
 			var hu := t * 0.18 + i * 0.035

@@ -438,7 +438,15 @@ var _tasks: Array[int] = []
 
 
 func _bg(job: Callable) -> void:
-	_tasks = _tasks.filter(func(t): return not WorkerThreadPool.is_task_completed(t))
+	# Godot освобождает задачу только в wait_for_task_completion — даже уже выполненную. Без этого
+	# задачи копились всю партию, а при выходе из игры портили память (падение после quit).
+	var running: Array[int] = []
+	for t in _tasks:
+		if WorkerThreadPool.is_task_completed(t):
+			WorkerThreadPool.wait_for_task_completion(t)
+		else:
+			running.append(t)
+	_tasks = running
 	_tasks.append(WorkerThreadPool.add_task(job))
 
 
