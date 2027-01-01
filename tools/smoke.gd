@@ -645,12 +645,39 @@ func _run() -> void:
 		fake_top.append({"name": ["Артём", "Малика", "ruslan4ik", "Vadim1993", "egor_ka", "MrBoom", "serega_nn", "Нодир"][k % 8] if k < 8 else "Player%d" % k, "rating": 1400 - k * 5, "games": 9, "you": k == 5, "move": [0, 2, -1, 0, 5, 0, -3, 1][k % 8], "av": {"a": k % 13, "f": ["none", "bronze", "silver", "gold", "rainbow"][k % 5], "l": 1 + k % 30}})
 	main.show_screen("top")
 	Save.rating = 1002
-	main._show_league()
-	check(main.top_league.text.contains("1002") and main.top_league_next.text.contains("98"), "league: shown on the top screen with points to the next one (%s / %s)" % [main.top_league.text, main.top_league_next.text])
-	main._show_top({"top": fake_top, "rank": 6, "total": 100})
-	await wait(0.8)
-	check(main.top_list.get_child_count() == 100, "ladder: 100 rows are shown (%d)" % main.top_list.get_child_count())
+	var rs: RatingScreen = main.rating
+	main.season = {"id": "2026-11-23", "left": 200000}
+	Save.set_v("rank_seen", {"s": "2026-11-23", "r": 9})
+	rs.scope = "all"
+	rs._show_me({}, {})
+	check(rs.me_rating.text == "1002" and rs.me_next.text.contains("98") and rs.me_badge.idx == 0, "league: own bar shows rating, emblem and points to the next league (%s / %s)" % [rs.me_rating.text, rs.me_next.text])
+	var fake_me: Dictionary = fake_top[5].duplicate()
+	fake_me.world = 6
+	var fake_reply := {"top": fake_top, "rank": 6, "total": 100, "me": fake_me, "season": {"id": "2026-11-23", "left": 200000}}
+	rs.show_data(fake_reply)
+	await wait(1.8)
+	check(rs.podium.slots.size() == 3 and rs.list.get_child_count() == 97, "ladder: top three on the podium, the other 97 in the list (%d / %d)" % [rs.podium.slots.size(), rs.list.get_child_count()])
+	check(rs.me_rank.text == "#6" and rs.bar.get_parent() == rs and not rs.scroll.is_ancestor_of(rs.bar), "ladder: own row is pinned below the list (%s)" % rs.me_rank.text)
+	check(rs.me_move.text == "▲3" and Save.get_v("rank_seen", {}).r == 6, "ladder: place change since the last visit is shown (%s)" % rs.me_move.text)
+	check(rs.season_chip.text.contains("2") and rs.season_chip.get_parent().visible, "season: time left on the rating screen (%s)" % rs.season_chip.text)
 	await shot("43_top100")
+	rs.show_card(fake_top[0], 1)
+	await wait(0.5)
+	check(rs.card != null, "player card: opens on tap")
+	await shot("43b_player_card")
+	check(rs.close_popups() and rs.card == null and not rs.close_popups(), "player card: closes, Back has nothing more to close")
+	rs.scope = "friends"
+	rs._paint_tabs()
+	rs.show_data({"top": fake_top.slice(0, 2), "rank": 2, "total": 2, "me": fake_top[1]})
+	await wait(1.4)
+	check(rs.podium.slots.size() == 2 and not rs._list_panel.visible and rs.me_place.text.contains("2"), "friends tab: two players on the podium, no empty list (%s)" % rs.me_place.text)
+	rs.show_league_up(2)
+	await wait(0.9)
+	check(rs.promo != null, "league up: congratulation is shown")
+	await shot("43c_league_up")
+	rs.close_popups()
+	rs.scope = "all"
+	rs._paint_tabs()
 	main._place_from({"rank": 12400, "total": 15000})
 	main.open_online()
 	await wait(0.5)
@@ -687,10 +714,10 @@ func _run() -> void:
 
 	# Прокрутка: панели и карточки не перехватывают касание, поэтому список листается пальцем по строкам
 	main.show_screen("top")
-	main._show_top({"top": fake_top, "rank": 42, "total": 100})
+	main.rating.show_data({"top": fake_top, "rank": 42, "total": 100})
 	await wait(0.8)
 	var blocking := []
-	var stack: Array = [main.top_scroll, main.screens["collection"], main.screens["profile"]]
+	var stack: Array = [main.rating.scroll, main.rating.bar, main.screens["collection"], main.screens["profile"]]
 	while not stack.is_empty():
 		var nd: Node = stack.pop_back()
 		if nd is Control and nd.mouse_filter == Control.MOUSE_FILTER_STOP and not (nd is BaseButton or nd is LineEdit or nd is ScrollContainer or nd is ScrollBar):
@@ -851,7 +878,7 @@ func _run() -> void:
 	# Лучшие игроки (без сервера — сообщение о связи)
 	main.open_top()
 	await wait(13.0)   # подключение до 6 с + ответ до 5 с
-	check(main.top_me.text != "Загружаем…", "top: loaded or offline note (%s)" % main.top_me.text)
+	check(main.rating.status.text != "Загружаем…", "top: loaded or offline note (%s)" % main.rating.status.text)
 	await shot("28_top")
 
 	print("DONE errors=", errors)

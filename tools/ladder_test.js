@@ -38,6 +38,21 @@ setTimeout(async () => {
   check(names.size === 100 && t1.top.every(e => e.name), `все имена в таблице разные (${names.size})`);
   const tails = t1.top.filter(e => !/^P[0-9]+$/.test(e.name)).map(e => (e.name.match(/[0-9]+$/) || [''])[0]).filter(x => x);   // без тестовых игроков P1…P30
   check(new Set(tails).size === tails.length, `ни у каких двух имён нет одинаковых цифр в конце (с цифрами ${tails.length})`);
+  // Карточка игрока, своя строка, сезон и вкладки «Моя лига» / «Друзья»
+  check(t1.top.every(e => e.w >= 0 && e.l >= 0 && e.pk >= e.rating), 'у каждой строки есть победы, поражения и лучший рейтинг');
+  check(t1.top[0].w === 2 && t1.top[0].l === 3 && t1.top[0].pk === 1500, `карточка игрока: победы ${t1.top[0].w}, поражения ${t1.top[0].l}, максимум ${t1.top[0].pk}`);
+  check(t1.scope === 'all' && t1.me && t1.me.you === true && t1.me.rating === 1500 && t1.me.world === 1, 'своя строка приходит отдельно — её видно и вне сотни');
+  check(t1.season && t1.season.left > 0 && t1.season.left <= 7 * 86400 && t1.league === 4, `сезон: осталось ${t1.season && t1.season.left} с, лига игрока ${t1.league}`);
+  const lgTop = await ask({ t: 'top', id: id(30), scope: 'league' }, 'topList');
+  check(lgTop.scope === 'league' && lgTop.top.length >= 1 && lgTop.top.every(e => e.rating >= 1350) && lgTop.rank === 1 && lgTop.total === lgTop.top.length, `моя лига (Алмаз): ${lgTop.top.length} участников, место ${lgTop.rank}`);
+  const lgLow = await ask({ t: 'top', id: id(5), scope: 'league' }, 'topList');
+  check(lgLow.league === 0 && lgLow.top.every(e => e.rating < 1100) && lgLow.rank >= 1 && lgLow.total < t1.total && (lgLow.rank > 100 || lgLow.top[lgLow.rank - 1].you === true), `моя лига (Бронза): место ${lgLow.rank} из ${lgLow.total}`);
+  await ask({ t: 'friendAdd', id: id(5), name: 'P7' }, 'friends');
+  const frTop = await ask({ t: 'top', id: id(5), scope: 'friends' }, 'topList');
+  check(frTop.scope === 'friends' && frTop.top.map(e => e.name).join() === 'P7,P5' && frTop.rank === 2 && frTop.total === 2 && frTop.top[1].you === true, `друзья: ${frTop.top.map(e => e.name).join()}, место ${frTop.rank} из ${frTop.total}`);
+  await ask({ t: 'friendDel', id: id(5), name: 'P7' }, 'friends');
+  const noob = await ask({ t: 'top', id: id(80), scope: 'league' }, 'topList');
+  check(noob.rank === 0 && noob.league === 0 && noob.me && noob.me.rating === 1000, 'не игравший в сезоне: места нет, лига — Бронза, своя строка есть');
   const botRows = t1.top.filter(e => e.av && !/^P[0-9]+$/.test(e.name));
   const young = Date.now() - Date.parse(cur + 'T00:00:00Z') < 48 * 3600000;   // в первые два дня сезона боты сыграли ещё мало боёв
   check(botRows.length >= 60 && (young || new Set(botRows.map(e => e.rating)).size >= 8), `у ботов разные рейтинги от сыгранных боёв (ботов в сотне ${botRows.length}, разных рейтингов ${new Set(botRows.map(e => e.rating)).size})`);

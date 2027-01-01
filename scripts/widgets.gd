@@ -413,3 +413,84 @@ class AvatarView extends Control:
 			for k in 12:
 				var a0 := TAU * k / 12.0 + t * 0.8
 				draw_arc(c, r - w * 0.5, a0, a0 + TAU / 12.0 + 0.03, 6, Color.from_hsv(fposmod(k / 12.0, 1.0), 0.75, 1.0), w, true)
+
+
+## Эмблема лиги: щит цвета лиги со своим знаком — шеврон (Бронза), два шеврона (Серебро),
+## звезда (Золото), корона с крыльями (Платина), кристалл с крыльями (Алмаз)
+class LeagueBadge extends Control:
+	const SHIELD := [Vector2(0.18, 0.14), Vector2(0.5, 0.05), Vector2(0.82, 0.14), Vector2(0.82, 0.56), Vector2(0.5, 0.96), Vector2(0.18, 0.56)]
+	const WING := [Vector2(0.22, 0.26), Vector2(-0.10, 0.10), Vector2(-0.03, 0.30), Vector2(-0.09, 0.40), Vector2(0.01, 0.48), Vector2(-0.03, 0.60), Vector2(0.22, 0.66)]
+	const CHEVRON := [Vector2(0.32, 0.36), Vector2(0.5, 0.50), Vector2(0.68, 0.36), Vector2(0.68, 0.48), Vector2(0.5, 0.63), Vector2(0.32, 0.48)]
+	const CROWN := [Vector2(0.30, 0.62), Vector2(0.27, 0.36), Vector2(0.39, 0.48), Vector2(0.5, 0.30), Vector2(0.61, 0.48), Vector2(0.73, 0.36), Vector2(0.70, 0.62)]
+	const GEM := [Vector2(0.37, 0.31), Vector2(0.63, 0.31), Vector2(0.74, 0.44), Vector2(0.5, 0.71), Vector2(0.26, 0.44)]
+	var idx := 0
+	var d := 48.0
+
+	func _init(size_px := 48.0, league := 0) -> void:
+		d = size_px
+		idx = clampi(league, 0, BB.LEAGUES.size() - 1)
+		custom_minimum_size = Vector2(d, d)
+		size = Vector2(d, d)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_league(i: int) -> void:
+		idx = clampi(i, 0, BB.LEAGUES.size() - 1)
+		queue_redraw()
+
+	## Точки фигуры в пикселях: сдвиг, сжатие к центру щита, зеркало по вертикальной оси
+	func _pts(src: Array, k := 1.0, off := Vector2.ZERO, mirror := false) -> PackedVector2Array:
+		var o := (size - Vector2(d, d)) * 0.5
+		var out := PackedVector2Array()
+		for p in src:
+			var q: Vector2 = (p - Vector2(0.5, 0.5)) * k + Vector2(0.5, 0.5) + off
+			if mirror:
+				q.x = 1.0 - q.x
+			out.append(o + q * d)
+		if mirror:
+			out.reverse()
+		return out
+
+	func _fill(pts: PackedVector2Array, col: Color) -> void:
+		draw_colored_polygon(pts, col)
+		var line := pts.duplicate()
+		line.append(pts[0])
+		draw_polyline(line, col, maxf(1.0, d * 0.02), true)
+
+	func _draw() -> void:
+		var col: Color = BB.LEAGUES[idx][3]
+		var dark := col.darkened(0.6)
+		if idx >= 3:
+			for m in [false, true]:
+				_fill(_pts(WING, 1.0, Vector2(0, 0.008), m), dark)
+				_fill(_pts(WING, 0.8, Vector2(-0.025, 0), m), col.lightened(0.5))
+		_fill(_pts(SHIELD, 1.13), dark)
+		_fill(_pts(SHIELD), col.darkened(0.14))
+		_fill(_pts(SHIELD, 0.8), col.lightened(0.12))
+		# блик на левой половине щита
+		draw_colored_polygon(_pts([SHIELD[0], SHIELD[1], Vector2(0.5, 0.96), SHIELD[5]], 0.8), Color(1, 1, 1, 0.16))
+		var sh := Vector2(0, 0.022)
+		match idx:
+			0:
+				_fill(_pts(CHEVRON, 1.0, sh), dark)
+				_fill(_pts(CHEVRON), Color.WHITE)
+			1:
+				for dy in [-0.105, 0.105]:
+					_fill(_pts(CHEVRON, 0.8, Vector2(0, dy) + sh * 0.8), dark)
+					_fill(_pts(CHEVRON, 0.8, Vector2(0, dy)), Color.WHITE)
+			2:
+				var star := []
+				for k in 10:
+					star.append(Vector2(0.5, 0.47) + Vector2.from_angle(-PI / 2 + TAU * k / 10.0) * (0.2 if k % 2 == 0 else 0.088))
+				_fill(_pts(star, 1.0, sh), dark)
+				_fill(_pts(star), Color.WHITE)
+			3:
+				_fill(_pts(CROWN, 1.0, sh), dark)
+				_fill(_pts(CROWN), Color.WHITE)
+			_:
+				_fill(_pts(GEM, 1.0, sh), dark)
+				_fill(_pts(GEM), Color.WHITE)
+				var w := maxf(1.0, d * 0.022)
+				var fc := col.darkened(0.25)
+				draw_polyline(_pts([GEM[4], GEM[2]]), fc, w, true)
+				draw_polyline(_pts([GEM[0], Vector2(0.43, 0.44), GEM[3]]), fc, w, true)
+				draw_polyline(_pts([GEM[1], Vector2(0.57, 0.44), GEM[3]]), fc, w, true)

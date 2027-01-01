@@ -426,6 +426,9 @@ const publicProfile = p => ({
 // а рейтинг у всех сбрасывается к стартовому — каждую неделю гонка начинается заново.
 // Пороги лиг — как в игре (BB.LEAGUES): Серебро 1100, Золото 1180, Платина 1260, Алмаз 1350
 const SEASON_KEYS = [[1350, 6], [1260, 4], [1180, 3], [1100, 2], [0, 1]];
+// Номер лиги по рейтингу: 0 — Бронза … 4 — Алмаз (пороги те же, что в scripts/data.gd, LEAGUES)
+const LEAGUE_MIN = SEASON_KEYS.map(([r]) => r).reverse();
+const leagueOf = rating => LEAGUE_MIN.reduce((lg, min, i) => (rating >= min ? i : lg), 0);
 function seasonStart(ms = Date.now()) {
   const d = new Date(ms);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - (d.getUTCDay() + 6) % 7);
@@ -450,7 +453,7 @@ function snapshotSeason(cur) {
   }
   // Новый сезон у ботов: рейтинг к стартовому, счётчики боёв с нуля
   if (Array.isArray(db.bots) && db.botSeason !== cur) {
-    for (const bt of db.bots) { bt.r = START_RATING; bt.g = 0; bt.w = 0; }
+    for (const bt of db.bots) { bt.r = START_RATING; bt.g = 0; bt.w = 0; bt.pk = 0; }
     db.botSimAt = seasonStart();
   }
   db.botSeason = cur;
@@ -486,10 +489,12 @@ function settle(p, won, oppRating, score) {
   let d = 0;
   if (won === true) { d = points(p.rating, oppRating)[0]; p.wins++; p.lossStreak = 0; p.pityAt = 2 + (Math.random() < 0.5 ? 1 : 0); }
   else if (won === false) { d = points(oppRating, p.rating)[1]; p.lossStreak = (p.lossStreak || 0) + 1; }
+  else p.draws = (p.draws || 0) + 1;   // ничья: в карточке игрока она не считается поражением
   // Пол рейтинга: в ответе игроку — то, на сколько рейтинг изменился на самом деле
   const was = p.rating, full = d;
   p.rating = d < 0 ? Math.max(Math.min(was, RATING_FLOOR), was + d) : was + d;
   d = p.rating - was;
+  p.peak = Math.max(p.peak || 0, was, p.rating);   // максимальный рейтинг за всё время — для карточки игрока
   settle.floor = d !== full;           // поражение снято не полностью: рейтинг упёрся в минимум
   // Средний счёт игрока в боях — по нему подбирается сила бота-соперника
   if (score > 0) p.avg = p.avg ? Math.round(p.avg * 0.7 + score * 0.3) : score;
@@ -841,6 +846,32 @@ function botStatic(i) {
   }
   return botInfo[i];
 }
+// «Прошлое» бота до этого сезона: сколько он сыграл и выиграл раньше и каким был его лучший рейтинг.
+// Считается из номера бота (всегда одно и то же), чтобы карточка бота выглядела как у игрока со стажем.
+const botPast = [];
+function botHist(i) {
+  if (!botPast[i]) {
+    const s = botStatic(i), r = prng(5000 + i * 31);
+    const g = Math.round(s.act * (2 + Math.floor(r() * 10)) * (0.6 + 0.8 * r()));
+    const rate = 0.32 + 0.36 * s.skill;
+    botPast[i] = { g, w: Math.round(g * rate), pk: START_RATING + Math.round(Math.max(0, 2 * rate - 1) * s.act * 10 * (0.5 + 0.5 * r())) };
+  }
+  return botPast[i];
+}
+// Победы, поражения и лучший рейтинг участника таблицы — для карточки игрока
+function statsOf(e) {
+  if (e.bot) {
+    const h = botHist(e.idx), b = db.bots[e.idx];
+    return { w: h.w + b.w, l: h.g - h.w + b.g - b.w, pk: Math.max(h.pk, b.pk || 0, b.r) };
+  }
+  const p = db.players[e.id];
+  if (!p) return { w: 0, l: 0, pk: e.rating };
+  return { w: p.wins || 0, l: Math.max(0, (p.games || 0) - (p.wins || 0) - (p.draws || 0)), pk: Math.max(p.peak || 0, p.rating, e.rating) };
+}
+const ladderKey = e => (e.id ? 'p' + e.id : 'b' + e.idx);
+// Строка таблицы в ответе игре
+const topRow = (e, myId) => ({ name: e.name, rating: e.rating, games: e.games, you: !!e.id && e.id === myId, av: e.av, move: e.move || 0,
+  online: e.online, ...statsOf(e) });
 function ensureBots() {
   if (!Array.isArray(db.bots)) db.bots = [];
   while (db.bots.length < botCount()) db.bots.push({ r: START_RATING, g: 0, w: 0 });
@@ -878,7 +909,10 @@ function simBots() {
 }
 function ladderBots() {
   ensureBots();
-  return db.bots.slice(0, botCount()).map((b, i) => ({ bot: true, idx: i, name: botStatic(i).name, av: botStatic(i).av, rating: b.r, games: b.g }));
+  return db.bots.slice(0, botCount()).map((b, i) => {
+    b.pk = Math.max(b.pk || 0, b.r);   // лучший рейтинг бота за сезон
+    return { bot: true, idx: i, name: botStatic(i).name, av: botStatic(i).av, rating: b.r, games: b.g };
+  });
 }
 function buildLadder() {
   const now = Date.now(), cur = seasonId();
@@ -892,11 +926,11 @@ function buildLadder() {
   const all = real.concat(bots).sort((x, y) => y.rating - x.rating || y.games - x.games);
   // Движение с прошлого пересчёта: на сколько мест участник поднялся или опустился.
   // По нему игра рисует стрелки в таблице — видно, что рейтинг живёт.
-  const key = e => (e.id ? 'p' + e.id : 'b' + e.idx);
+  const key = ladderKey;
   const was = ladder ? ladder.places : null;
   const places = {};
   all.forEach((e, i) => { places[key(e)] = i + 1; e.move = was && was[key(e)] ? was[key(e)] - (i + 1) : 0; });
-  ladder = { at: now, top: all.slice(0, LADDER_SIZE), ratings: all.map(x => x.rating), bots, total: all.length, places };
+  ladder = { at: now, all, top: all.slice(0, LADDER_SIZE), ratings: all.map(x => x.rating), bots, total: all.length, places };
   return ladder;
 }
 const getLadder = () => (ladder && Date.now() - ladder.at < LADDER_TTL ? ladder : buildLadder());
@@ -1340,10 +1374,36 @@ wss.on('connection', (ws, req) => {
       }
       case 'top': {
         // Сто лучших этого сезона (готовый список, обновляется раз в 5 минут) и своё место
+        // scope: 'league' — сто лучших своей лиги, 'friends' — друзья и сам игрок; место считается в том же списке
         const L = getLadder();
+        const me = validId(m.id) ? db.players[m.id] : null;
+        const scope = m.scope === 'league' || m.scope === 'friends' ? m.scope : 'all';
+        const mine = me ? L.all.find(e => e.id === m.id) : null;      // своя строка в таблице (если играл в этом сезоне)
+        const myRating = mine ? mine.rating : me && me.season === seasonId() ? me.rating : START_RATING;
+        let list = L.top, place = placeOf(me);
+        if (scope === 'league') {
+          const pool = L.all.filter(e => leagueOf(e.rating) === leagueOf(myRating));
+          list = pool.slice(0, LADDER_SIZE);
+          place = { rank: mine ? pool.indexOf(mine) + 1 : 0, total: pool.length };
+        } else if (scope === 'friends') {
+          const rows = [];
+          for (const k of (me && me.friends) || []) {
+            const fr = friendRow(k);
+            if (!fr) continue;
+            const e = L.all.find(x => ladderKey(x) === k) || { id: k.slice(1), name: fr.name, rating: fr.rating, games: 0, av: fr.av };
+            rows.push({ ...e, online: fr.online || undefined });
+          }
+          if (me) rows.push(mine || { id: m.id, name: me.name, rating: myRating, games: 0, av: me.av || undefined });
+          rows.sort((x, y) => y.rating - x.rating || y.games - x.games);
+          list = rows.slice(0, LADDER_SIZE);
+          place = { rank: rows.findIndex(e => e.id === m.id) + 1, total: rows.length };
+        }
         send(ws, {
-          t: 'topList', ...placeOf(db.players[m.id]), at: L.at, next: Math.max(0, Math.round((L.at + LADDER_TTL - Date.now()) / 1000)),
-          top: L.top.map(e => ({ name: e.name, rating: e.rating, games: e.games, you: !!e.id && e.id === m.id, av: e.av, move: e.move || 0 })),
+          t: 'topList', scope, ...place, at: L.at, next: Math.max(0, Math.round((L.at + LADDER_TTL - Date.now()) / 1000)),
+          league: leagueOf(myRating),
+          season: { id: seasonId(), left: Math.max(0, Math.round((seasonEnd() - Date.now()) / 1000)) },
+          me: me ? { ...topRow(mine || { id: m.id, name: me.name, rating: myRating, games: 0, av: me.av || undefined }, m.id), world: placeOf(me).rank } : undefined,
+          top: list.map(e => topRow(e, m.id)),
         });
         break;
       }

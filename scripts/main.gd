@@ -21,8 +21,6 @@ var level_scroll: ScrollContainer
 var stars_l: Label
 var lang_btn: Button
 # лучшие игроки
-var top_list: VBoxContainer
-var top_me: Label
 var theme_grid: GridContainer
 var mis_btn: Button
 var lvl_l: Label
@@ -42,11 +40,7 @@ var invite_text: Label
 var invite_av: Widgets.AvatarView
 var invite_code := ""
 var invite_wait := ""           ## ник друга, которого вызвали и ждём
-var top_scroll: ScrollContainer
-var top_note: Label
-var top_league: Label           ## «Твоя лига» на экране таблицы
-var top_league_bar: ProgressBar
-var top_league_next: Label
+var rating: RatingScreen        ## экран рейтинга (scripts/rating_screen.gd)
 var my_rank := 0                ## место в рейтинге сезона (0 — ещё не играл) и сколько всего участников
 var my_total := 0
 var menu_av: Widgets.AvatarView
@@ -99,6 +93,7 @@ var lobby_wait: Control
 var lobby_search: Control
 var lobby_status: Label
 var rating_l: Label
+var rating_badge: Widgets.LeagueBadge   ## эмблема лиги рядом с рейтингом в онлайн-лобби
 var search_l: Label
 var search_time_l: Label
 var bot_offer: Button
@@ -305,7 +300,8 @@ func _go_back() -> void:
 			Net.send({"t": "leave"})
 			show_screen("menu")
 	elif current == "top":
-		open_online()
+		if not rating.close_popups():
+			open_online()
 	elif current != "splash":
 		show_screen("menu")
 
@@ -925,189 +921,20 @@ func _fill_boards() -> void:
 				_fill_boards())
 
 
-# ---------- Лучшие игроки ----------
+# ---------- Рейтинг ----------
+## Сам экран — в scripts/rating_screen.gd: пьедестал, список, вкладки, своя строка внизу
 func _build_top() -> void:
 	var s := _screen("top")
-	var sc := ScrollContainer.new()
-	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	s.add_child(sc)
-	top_scroll = sc
-	var v := VBoxContainer.new()
-	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.add_theme_constant_override("separation", 16)
-	sc.add_child(v)
-	var sp := Control.new()
-	sp.custom_minimum_size = Vector2(0, 100)
-	v.add_child(sp)
-	v.add_child(UI.label("Лучшие игроки 🏆", 50, Color.WHITE, UI.F_BLACK))
-	top_me = UI.label("", 28, BB.C_GOLD, UI.F_BLACK)
-	top_me.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	top_me.custom_minimum_size = Vector2(600, 0)
-	v.add_child(UI.centered(top_me))
-	# Твоя лига: значок, название, рейтинг и сколько осталось до следующей
-	var lcard := PanelContainer.new()
-	lcard.add_theme_stylebox_override("panel", UI.box(Color(0, 0, 0, 0.25), 26, Vector4(28, 16, 28, 18)))
-	lcard.custom_minimum_size = Vector2(660, 0)
-	v.add_child(UI.centered(lcard))
-	var lv := VBoxContainer.new()
-	lv.add_theme_constant_override("separation", 8)
-	lcard.add_child(lv)
-	top_league = UI.label("", 34, Color.WHITE, UI.F_BLACK)
-	top_league.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-	lv.add_child(top_league)
-	top_league_bar = ProgressBar.new()
-	top_league_bar.show_percentage = false
-	top_league_bar.custom_minimum_size = Vector2(0, 16)
-	top_league_bar.add_theme_stylebox_override("background", UI.box(Color(1, 1, 1, 0.14), 8))
-	lv.add_child(top_league_bar)
-	top_league_next = UI.label("", 24, Color(1, 1, 1, 0.7), UI.F_BOLD)
-	top_league_next.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-	lv.add_child(top_league_next)
-	top_note = UI.label("", 22, Color(1, 1, 1, 0.5), UI.F_REG)
-	v.add_child(top_note)
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UI.box(Color(0, 0, 0, 0.22), 30, Vector4(12, 14, 12, 14)))
-	panel.custom_minimum_size = Vector2(660, 0)
-	v.add_child(UI.centered(panel))
-	top_list = VBoxContainer.new()
-	top_list.add_theme_constant_override("separation", 4)
-	panel.add_child(top_list)
-	var bottom := Control.new()
-	bottom.custom_minimum_size = Vector2(0, 80)
-	v.add_child(bottom)
+	rating = RatingScreen.new()
+	rating.main = self
+	s.add_child(rating)
+	rating.build()
 	_back_button(s, open_online)
-
-
-## Таблица на сервере обновляется раз в 5 минут — чаще её и не запрашиваем
-const TOP_TTL := 300.0
-var _top_data := {}
-var _top_at := -10000.0
-var _top_tok := 0
-
-
-## Плашка «Твоя лига»: полоска показывает путь от порога своей лиги до порога следующей
-func _show_league() -> void:
-	var r := Save.rating
-	var i := BB.league_index(r)
-	var l: Array = BB.LEAGUES[i]
-	top_league.text = tr("Твоя лига: %s %s · %d") % [l[2], tr(l[1]), r]
-	top_league.add_theme_color_override("font_color", l[3])
-	top_league_bar.add_theme_stylebox_override("fill", UI.box(l[3], 8))
-	if i + 1 < BB.LEAGUES.size():
-		var nx: Array = BB.LEAGUES[i + 1]
-		var from: int = maxi(int(l[0]), 950)   # у Бронзы порог 0, а рейтинг не опускается ниже 950
-		top_league_bar.max_value = float(int(nx[0]) - from)
-		top_league_bar.value = float(clampi(r - from, 0, int(nx[0]) - from))
-		top_league_next.text = tr("До лиги %s %s — %d очков") % [nx[2], tr(nx[1]), int(nx[0]) - r]
-	else:
-		top_league_bar.max_value = 1.0
-		top_league_bar.value = 1.0
-		top_league_next.text = tr("Это высшая лига 💎")
 
 
 func open_top() -> void:
 	show_screen("top")
-	_show_league()
-	top_scroll.scroll_vertical = 0
-	if not _top_data.is_empty() and now() - _top_at < TOP_TTL:
-		_show_top(_top_data)
-		return
-	for ch in top_list.get_children():
-		ch.queue_free()
-	top_me.text = tr("Загружаем…")
-	top_note.text = ""
-	var r: Dictionary = await Net.request(Save.server, {"t": "top", "id": Save.player_id}, "topList", 5.0)
-	if r.is_empty():
-		if current == "top":
-			top_me.text = tr("Нет связи с сервером")
-		return
-	_top_data = r
-	_top_at = now()
-	_place_from(r)
-	if current == "top":
-		_show_top(r)
-
-
-func _show_top(r: Dictionary) -> void:
-	_top_tok += 1
-	var tok := _top_tok
-	for ch in top_list.get_children():
-		ch.queue_free()
-	var top: Array = r.get("top", []) if r.get("top") is Array else []
-	if top.is_empty():
-		top_me.text = tr("Пока никто не играл рейтинговые бои")
-		return
-	var rank := int(r.get("rank", 0))
-	top_me.text = place_text(rank, int(r.get("total", 0)))
-	top_note.text = tr("Сто лучших сезона · таблица обновляется раз в 5 минут")
-	var you_row: Control = null
-	for k in mini(top.size(), 100):
-		# Строки создаются порциями, чтобы длинный список не давал рывка
-		if k > 0 and k % 20 == 0:
-			await get_tree().process_frame
-			if tok != _top_tok:
-				return
-		var e = top[k]
-		if not (e is Dictionary):
-			continue
-		var you: bool = e.get("you", false)
-		# Строка — плашка: у тройки лидеров свой цвет, своя строка обведена золотом, остальные через одну
-		var plate := PanelContainer.new()
-		var tint := Color(1, 1, 1, 0.05 if k % 2 == 0 else 0.0)
-		if k < 3:
-			tint = Color([Color("ffd84d"), Color("cfd8e8"), Color("d9935a")][k], 0.2)
-		var sb := UI.box(tint, 18, Vector4(10, 6, 16, 6))
-		if you:
-			sb.bg_color = Color(BB.C_GOLD, 0.16)
-			sb.border_color = BB.C_GOLD
-			sb.set_border_width_all(3)
-			you_row = plate
-		plate.add_theme_stylebox_override("panel", sb)
-		top_list.add_child(plate)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 12)
-		plate.add_child(row)
-		var col := BB.C_GOLD if you else Color.WHITE
-		# Место: у тройки — медаль, дальше номер; прижато к левому краю
-		var n := UI.label(["🥇", "🥈", "🥉"][k] if k < 3 else str(k + 1), 34 if k < 3 else 24, Color(1, 1, 1, 0.6), UI.F_BLACK)
-		n.custom_minimum_size = Vector2(52, 0)
-		n.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		row.add_child(n)
-		var rt := int(e.get("rating", 0))
-		var av: Dictionary = e.get("av", {}) if e.get("av") is Dictionary else {}
-		var avv := Widgets.AvatarView.new(56 if k < 3 else 48)
-		avv.set_avatar(int(av.get("a", 0)), str(av.get("f", "none")))
-		row.add_child(avv)
-		var nm := UI.label(str(e.get("name", "?")), 28 if k < 3 else 26, col, UI.F_BLACK if k < 3 or you else UI.F_BOLD, HORIZONTAL_ALIGNMENT_LEFT)
-		nm.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nm.clip_text = true
-		row.add_child(nm)
-		# Стрелка: поднялся или опустился с прошлого обновления таблицы
-		var mv := int(e.get("move", 0))
-		if mv != 0:
-			var ml := UI.label(("▲%d" if mv > 0 else "▼%d") % absi(mv), 20, Color("7dffa0") if mv > 0 else Color("ff9db5"), UI.F_BOLD)
-			ml.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-			row.add_child(ml)
-		var lg := UI.label(str(BB.league(rt)[2]), 24)
-		lg.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		row.add_child(lg)
-		var rl := UI.label(str(rt), 28, BB.league(rt)[3] if not you else BB.C_GOLD, UI.F_BLACK, HORIZONTAL_ALIGNMENT_RIGHT)
-		rl.custom_minimum_size = Vector2(78, 0)
-		rl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		row.add_child(rl)
-		# Первые строки въезжают по очереди
-		if k < 14:
-			plate.modulate.a = 0.0
-			var tw := plate.create_tween()
-			tw.tween_interval(k * 0.035)
-			tw.tween_property(plate, "modulate:a", 1.0, 0.18)
-	# Своя строка мягко пульсирует, чтобы её было видно при прокрутке
-	if you_row:
-		var pt := you_row.create_tween().set_loops()
-		pt.tween_property(you_row, "modulate", Color(1.25, 1.2, 1.0), 0.8).set_trans(Tween.TRANS_SINE)
-		pt.tween_property(you_row, "modulate", Color.WHITE, 0.8).set_trans(Tween.TRANS_SINE)
+	rating.open()
 
 
 ## Место игрока одной строкой: точное в сотне, примерное («~12 400») дальше
@@ -1923,8 +1750,12 @@ func _build_online() -> void:
 	lobby_main = VBoxContainer.new()
 	lobby_main.add_theme_constant_override("separation", 20)
 	v.add_child(lobby_main)
+	var rrow := UI.hrow(lobby_main, 12)
+	rating_badge = Widgets.LeagueBadge.new(56)
+	rrow.add_child(rating_badge)
 	rating_l = UI.label("", 30, Color.WHITE, UI.F_BLACK)
-	lobby_main.add_child(rating_l)
+	rating_l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	rrow.add_child(rating_l)
 	place_l = UI.label("", 26, BB.C_GOLD, UI.F_BOLD)
 	place_l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	lobby_main.add_child(place_l)
@@ -2084,7 +1915,8 @@ func lobby_view(state: String) -> void:
 func update_rating_label() -> void:
 	var g := Save.rated_games
 	var l := BB.league(Save.rating)
-	rating_l.text = BB.league_text(Save.rating) + ("" if g == 0 else tr("  ·  боёв: %d") % g)
+	rating_l.text = "%s · %d" % [tr(l[1]), Save.rating] + ("" if g == 0 else tr("  ·  боёв: %d") % g)
+	rating_badge.set_league(BB.league_index(Save.rating))
 	rating_l.add_theme_color_override("font_color", l[3])
 	place_l.text = place_text(my_rank, my_total) if my_total > 0 else ""
 	# Сезон: сколько осталось и награда за текущую лигу
@@ -2124,6 +1956,7 @@ func refresh_profile() -> void:
 	_name_from(r)
 	if current == "online":
 		update_rating_label()
+		rating.check_league_up()
 
 
 # ---------- Статистика и обновления ----------

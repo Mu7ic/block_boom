@@ -47,7 +47,7 @@ export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$KS"
 export GODOT_ANDROID_KEYSTORE_RELEASE_USER="$KS_USER"
 export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$KS_PASS"
 
-SPLASH_COLOR=2b2a67          # фон заставки = boot_splash/bg_color в project.godot
+SPLASH_COLOR=000000          # фон системной заставки (знак KYRBO на чёрном) = splash_screen/background_color в export_presets.cfg
 TMP=build/tmp
 mkdir -p "$TMP"
 
