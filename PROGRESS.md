@@ -127,7 +127,7 @@ npm start
   `top` принимает `scope`, отдаёт `w / l / pk`, `me`, `season`; считает ничьи и максимум рейтинга.
   Картинки экрана на выдуманных данных: `tools/rating_mock.tscn` → `build/rating_mock/`.
 - **1.30 — заставка запуска со знаком KYRBO** (как во всех играх KYRBO): системная заставка Android
-  показывает `art/kyrbo_start.png` (знак и слово) на чёрном — `splash_screen/*` в обоих пресетах
+  показывает `art/kyrbo_start.png` (знак-птица и слово, копия `content/brand/kyrbo_start.png` из Geometry Universe) на чёрном — `splash_screen/*` в обоих пресетах
   Android, `SPLASH_COLOR` в `tools/build_apk.sh`, `tools/android_splash_v31.xml`. После неё идёт
   прежняя заставка игры с блоками. В веб-версии экран загрузки прежний.
 - **Google Play:** открытой страницы `com.kyrbo.blockboom` нет. Загружался ли AAB
