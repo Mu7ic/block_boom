@@ -200,4 +200,6 @@ sleep 2   # сервер сохраняет ключ статистики чер
 skey=$(node -e 'try{process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).statsKey||"")}catch(e){}' "$DIR/server/data.json" || true)
 [ -n "$skey" ] && echo "Статистика (ссылка только для вас): https://$DOMAIN/blockboom/stats?key=$skey"
 echo "Страница https://$DOMAIN/blockboom/ — ответ $page"
+play=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "https://$DOMAIN/blockboom/play/index.pck" || true)
+echo "Веб-версия https://$DOMAIN/blockboom/play/ — ответ $play"
 if [ "$code" = "101" ] && [ "$page" = "200" ]; then echo "ГОТОВО: wss://$DOMAIN/ws и https://$DOMAIN/blockboom/ работают"; else echo "Ответ $code — смотрите: journalctl -u blockboom -n 50; docker logs ${CADDY_CT:-caddy} --tail 50"; fi

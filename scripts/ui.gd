@@ -21,6 +21,9 @@ static func _sys(weight: int) -> SystemFont:
 	f.font_weight = weight
 	f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
 	f.allow_system_fallback = true
+	# В браузере системных шрифтов со смайликами и знаками нет — берём вшитые (tools/make_emoji_font.py)
+	if OS.has_feature("web"):
+		f.fallbacks = [load("res://fonts/emoji.ttf"), load("res://fonts/symbols1.ttf"), load("res://fonts/symbols2.ttf")]
 	return f
 
 

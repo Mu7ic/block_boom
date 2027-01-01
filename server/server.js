@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const net = require('net');
+const zlib = require('zlib');
 const { WebSocketServer } = require('ws');
 
 // Только для проверок (tools/rating_test.js): сдвиг часов сервера, чтобы бой пришёлся на смену недели
@@ -641,13 +642,49 @@ th{font-size:13px;opacity:.7;font-weight:600}td:first-child,th:first-child{text-
 // ---------- Страница игры: /blockboom ----------
 // /blockboom/            — страница со скачиванием (site/index.html)
 // /blockboom/img/…       — картинки страницы
-// /blockboom/play/       — веб-версия игры (для iPhone и ПК)
+// /blockboom/play/       — веб-версия игры (для iPhone и ПК): та же игра на Godot, что и в Android,
+//                           сборка лежит в site/play (её кладёт tools/build_apk.sh web)
+// /blockboom/old/        — прежняя веб-версия на HTML (../index.html), оставлена про запас
 // /blockboom/BlockBoom.apk — APK; setup-kyrbo.sh кладёт его в site/, иначе ссылка на GitHub Releases
 const SITE_DIR = path.join(__dirname, '..', 'site');
 // BlockBoom.apk — для современных телефонов (arm64), BlockBoom-32bit.apk — для старых 32-битных
 const APK_DIR = process.env.APK_DIR || SITE_DIR;
 const APK_FALLBACK = 'https://github.com/Mu7ic/block_boom/releases/latest/download/';
 const MIME = { '.webp': 'image/webp', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const PLAY_DIR = path.join(SITE_DIR, 'play');
+const PLAY_MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm',
+  '.pck': 'application/octet-stream', '.png': 'image/png' };
+
+// Файл веб-версии. Движок (index.wasm) хранится сжатым — index.wasm.gz: так он весит вчетверо меньше
+// и уходит браузеру как есть. Браузер каждый раз спрашивает, не изменился ли файл (ETag), и берёт свой, если нет.
+function sendPlay(req, res, name) {
+  const type = PLAY_MIME[path.extname(name)];
+  const raw = path.join(PLAY_DIR, name);
+  const packed = fs.existsSync(raw + '.gz');
+  const file = packed ? raw + '.gz' : raw;
+  fs.stat(file, (err, st) => {
+    if (!type || err || !st.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Не найдено');
+      return;
+    }
+    const head = { 'Content-Type': type, 'Cache-Control': 'no-cache', 'ETag': `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"` };
+    if (packed) head['Vary'] = 'Accept-Encoding';
+    if (req.headers['if-none-match'] === head.ETag) {
+      res.writeHead(304, head);
+      res.end();
+      return;
+    }
+    if (packed && !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {   // редкий случай: распаковываем сами
+      res.writeHead(200, head);
+      fs.createReadStream(file).pipe(zlib.createGunzip()).pipe(res);
+      return;
+    }
+    if (packed) head['Content-Encoding'] = 'gzip';
+    res.writeHead(200, { ...head, 'Content-Length': st.size });
+    fs.createReadStream(file).pipe(res);
+  });
+}
 
 function sendFile(res, file, type, extra = {}) {
   fs.stat(file, (err, st) => {
@@ -670,7 +707,7 @@ function serveSite(url, req, res) {
     res.end(ok ? statsPage() : 'Не найдено');
     return;
   }
-  if (url === '/blockboom' || url === '/blockboom/play') {
+  if (url === '/blockboom' || url === '/blockboom/play' || url === '/blockboom/old') {
     res.writeHead(301, { Location: url + '/' });
     res.end();
     return;
@@ -681,8 +718,10 @@ function serveSite(url, req, res) {
     return sendFile(res, path.join(SITE_DIR, 'privacy.html'), 'text/html; charset=utf-8', { 'Cache-Control': 'no-cache' });
   if (url === '/blockboom/delete' || url === '/blockboom/delete.html')     // как удалить профиль и данные (ссылка в Google Play)
     return sendFile(res, path.join(SITE_DIR, 'delete.html'), 'text/html; charset=utf-8', { 'Cache-Control': 'no-cache' });
-  if (url === '/blockboom/play/')
+  if (url === '/blockboom/old/')
     return sendFile(res, GAME_FILE, 'text/html; charset=utf-8', { 'Cache-Control': 'no-cache' });
+  const play = url.match(/^\/blockboom\/play\/([a-z0-9.-]*)$/);
+  if (play) return sendPlay(req, res, play[1] || 'index.html');
   const apk = url.match(/^\/blockboom\/(BlockBoom(-32bit)?\.apk)$/);
   if (apk) {
     const file = path.join(APK_DIR, apk[1]);

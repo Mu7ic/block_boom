@@ -6,6 +6,8 @@
 #   tools/build_apk.sh debug    — отладочная сборка тем же ключом (нужна, чтобы достать сохранение по кабелю)
 #   tools/build_apk.sh aab      — сборка для Google Play: build/BlockBoom.aab (собирается через Gradle,
 #                                 первый раз долго: шаблон ставится в android/, Gradle качает зависимости)
+#   tools/build_apk.sh web      — веб-версия для kyrbo.com/blockboom/play/: папка site/play (её отдаёт server.js);
+#                                 движок кладётся сжатым (index.wasm.gz). Ключ подписи не нужен.
 # Нужны: Godot (GODOT), Android build-tools (zipalign, apksigner), JDK из настроек редактора Godot, python.
 # Ключ подписи — в папке вне проекта (BB_KEYS, по умолчанию D:/Games/BlockBoom-release-key):
 #   blockboom-release.keystore (алиас blockboom) и password.txt. Пароль на экран не выводится.
@@ -20,6 +22,19 @@ SETTINGS="$(ls "$APPDATA"/Godot/editor_settings-4*.tres | tail -1)"
 val() { { grep -m1 "^export/android/$1 = " "$SETTINGS" || true; } | sed -E 's/^[^=]+= "(.*)"$/\1/'; }
 export JAVA_HOME="$(val java_sdk_path)"
 export PATH="$JAVA_HOME/bin:$PATH"
+
+if [ "$MODE" = web ]; then
+  echo "1/2 экспорт (web)"
+  rm -rf build/web && mkdir -p build/web
+  "$GODOT" --headless --path . --export-release "Web" build/web/index.html 2>&1 | grep -iE "error|\[ DONE \].*export" || true
+  [ -s build/web/index.wasm ] && [ -s build/web/index.pck ] || { echo "экспорт не удался"; exit 1; }
+  echo "2/2 сжатие и копия в site/play"
+  gzip -9 -n build/web/index.wasm
+  rm -rf site/play && mkdir -p site/play
+  cp build/web/* site/play/
+  ls -la site/play
+  exit 0
+fi
 
 KEYS="${BB_KEYS:-D:/Games/BlockBoom-release-key}"
 KS="$KEYS/blockboom-release.keystore"
