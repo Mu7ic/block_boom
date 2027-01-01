@@ -255,7 +255,13 @@ func set_scope(s: String) -> void:
 		show_data(r)
 
 
+var _built: Dictionary = {}     ## ответ сервера, по которому собран список на экране
+var _built_done := false        ## все его строки созданы
+
+
 func _clear() -> void:
+	_built = {}
+	_built_done = false
 	for ch in list.get_children():
 		ch.queue_free()
 	podium.set_top([])
@@ -266,11 +272,18 @@ func _clear() -> void:
 func show_data(r: Dictionary) -> void:
 	_tok += 1
 	var tok := _tok
-	_clear()
 	_take_season(r.get("season"))
 	var top: Array = r.get("top", []) if r.get("top") is Array else []
 	var rank := int(r.get("rank", 0))
 	_show_me(r, r.get("me", {}) if r.get("me") is Dictionary else {})
+	# Тот же ответ уже разложен по строкам (вернулись на экран) — список не пересобираем
+	if is_same(r, _built) and _built_done:
+		if scope == "all":
+			_rank_changed(rank)
+		return
+	_clear()
+	_built = r
+	_built_done = false
 	if top.is_empty():
 		status.text = tr("Пока никто не играл рейтинговые бои")
 		return
@@ -287,17 +300,18 @@ func show_data(r: Dictionary) -> void:
 			head.append(top[k])
 	podium.set_top(head)
 	_list_panel.visible = top.size() > 3
+	if scope == "all":
+		_rank_changed(rank)
 	for k in range(3, mini(top.size(), 100)):
-		# Строки создаются порциями, чтобы длинный список не давал рывка
-		if k % 20 == 0:
-			await get_tree().process_frame
-			if tok != _tok:
-				return
+		# Строка стоит телефону около 6 мс (вёрстка и текст), поэтому по одной за кадр:
+		# порции по 20 давали пять кадров по 130 мс — пьедестал вырастал рывками
+		await get_tree().process_frame
+		if tok != _tok:
+			return
 		var e = top[k]
 		if e is Dictionary:
 			list.add_child(_row(e, k))
-	if scope == "all":
-		_rank_changed(rank)
+	_built_done = true
 
 
 ## Строка списка (места с четвёртого): место и движение, аватар, ник, эмблема лиги, рейтинг
@@ -674,6 +688,7 @@ class Podium extends Control:
 		if top.is_empty():
 			return
 		_tw = create_tween()
+		_tw.tween_interval(0.15)      # первый кадр после появления экрана длинный — рост начинается после него
 		_tw.tween_property(self, "grow", 1.0, 1.1)
 
 	## Насколько выросла ступень k (0…1): третья начинает первой, первая — последней

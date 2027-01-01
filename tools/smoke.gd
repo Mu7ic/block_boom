@@ -655,7 +655,7 @@ func _run() -> void:
 	fake_me.world = 6
 	var fake_reply := {"top": fake_top, "rank": 6, "total": 100, "me": fake_me, "season": {"id": "2026-11-23", "left": 200000}}
 	rs.show_data(fake_reply)
-	await wait(1.8)
+	await wait(3.5)      # строки списка создаются по одной за кадр
 	check(rs.podium.slots.size() == 3 and rs.list.get_child_count() == 97, "ladder: top three on the podium, the other 97 in the list (%d / %d)" % [rs.podium.slots.size(), rs.list.get_child_count()])
 	check(rs.me_rank.text == "#6" and rs.bar.get_parent() == rs and not rs.scroll.is_ancestor_of(rs.bar), "ladder: own row is pinned below the list (%s)" % rs.me_rank.text)
 	check(rs.me_move.text == "▲3" and Save.get_v("rank_seen", {}).r == 6, "ladder: place change since the last visit is shown (%s)" % rs.me_move.text)
